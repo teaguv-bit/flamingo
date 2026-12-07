@@ -26,6 +26,20 @@ pub(crate) fn config_lock() -> std::sync::MutexGuard<'static, ()> {
     CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Torna `path` a pasta ativa da build, mantendo canal e versões já registradas.
+fn ativar(cfg: &mut Config, id: &str, path: PathBuf, settings: UserSettings) {
+    match cfg.builds.get_mut(id) {
+        Some(e) => {
+            e.path = path;
+            e.settings = settings;
+            e.registrar_ativa();
+        }
+        None => {
+            cfg.builds.insert(id.into(), BuildEntry::new(path, settings));
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BuildCard {
     pub id: String,
@@ -112,7 +126,7 @@ pub fn adopt_existing(config_dir: &Path, found: &[LarpInstall]) -> Vec<String> {
     let _lock = config_lock();
     let mut cfg = Config::load(config_dir);
     let settings = cfg.builds.get(LARP_ID).map(|e| e.settings).unwrap_or_else(UserSettings::nosso_melhor_larp);
-    cfg.builds.insert(LARP_ID.into(), BuildEntry { path: newest.root.clone(), settings });
+    ativar(&mut cfg, LARP_ID, newest.root.clone(), settings);
     if cfg.game_dir.is_none() {
         cfg.game_dir = newest.game_dir();
     }
@@ -416,7 +430,7 @@ pub fn install_build(
     let _lock = config_lock();
     let mut cfg = Config::load(config_dir);
     let settings = cfg.builds.get(id).map(|e| e.settings).unwrap_or_else(UserSettings::nosso_melhor_larp);
-    cfg.builds.insert(id.into(), BuildEntry { path: new_root, settings });
+    ativar(&mut cfg, id, new_root, settings);
     cfg.selected.get_or_insert_with(|| id.into());
     cfg.save(config_dir).map_err(|e| e.to_string())?;
     progress(Fase::Pronto, 0, 0);
@@ -805,7 +819,7 @@ mod tests {
         s.graficos = Level5::Alto;
         {
             let mut c = Config::load(&cfg);
-            c.builds.insert(REVICTORY_ID.into(), BuildEntry { path: old.clone(), settings: s });
+            c.builds.insert(REVICTORY_ID.into(), BuildEntry::new(old.clone(), s));
             c.save(&cfg).unwrap();
         }
         let ups = check_updates(&cfg, &fetch_by_repo);

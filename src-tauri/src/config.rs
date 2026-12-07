@@ -6,10 +6,40 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Qual versão de uma build o jogador quer: a testada pelo dono ou a última do autor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Canal {
+    #[default]
+    Estavel,
+    MaisNova,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BuildEntry {
+    /// A pasta ativa (a que o Jogar usa).
     pub path: PathBuf,
     pub settings: UserSettings,
+    #[serde(default)]
+    pub canal: Canal,
+    /// Pastas instaladas, por tag.
+    #[serde(default)]
+    pub versoes: BTreeMap<String, PathBuf>,
+}
+
+impl BuildEntry {
+    pub fn new(path: PathBuf, settings: UserSettings) -> Self {
+        let mut e = BuildEntry { path, settings, canal: Canal::default(), versoes: BTreeMap::new() };
+        e.registrar_ativa();
+        e
+    }
+
+    /// Registra a pasta ativa em `versoes` (pela tag instalada), se ainda não estiver.
+    pub fn registrar_ativa(&mut self) {
+        if let Some(tag) = crate::install::installed_tag(&self.path) {
+            self.versoes.entry(tag).or_insert_with(|| self.path.clone());
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,10 +93,12 @@ impl Config {
     /// Arquivo ausente ou corrompido: configuração vazia (o corrompido é registrado no stderr).
     pub fn load(dir: &Path) -> Config {
         let Ok(text) = std::fs::read_to_string(dir.join(FILE)) else { return Config::default() };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
+        let mut cfg: Config = serde_json::from_str(&text).unwrap_or_else(|e| {
             eprintln!("flamingo: config.json ilegível ({e}); começando do zero");
             Config::default()
-        })
+        });
+        cfg.builds.values_mut().for_each(BuildEntry::registrar_ativa);
+        cfg
     }
 
     /// Escreve num arquivo temporário e renomeia, para nunca deixar um config.json pela metade.
@@ -106,7 +138,7 @@ mod tests {
         let mut c = Config { game_dir: Some(PathBuf::from(r"C:\G\game")), ..Default::default() };
         c.builds.insert(
             "larp-amd".into(),
-            BuildEntry { path: PathBuf::from(r"C:\B\larp"), settings: UserSettings::nosso_melhor_larp() },
+            BuildEntry::new(PathBuf::from(r"C:\B\larp"), UserSettings::nosso_melhor_larp()),
         );
         c.selected = Some("larp-amd".into());
         c
@@ -118,6 +150,38 @@ mod tests {
         let c = sample();
         c.save(dir.path()).unwrap();
         assert_eq!(Config::load(dir.path()), c);
+    }
+
+    #[test]
+    fn config_antigo_vira_estavel_com_versao_registrada() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path().join("larp-amd-4.6");
+        std::fs::create_dir_all(&build).unwrap();
+        std::fs::write(build.join(crate::install::TAG_FILE), "amd-4.6").unwrap();
+        let json = serde_json::json!({
+            "game_dir": null, "selected": "larp-amd",
+            "builds": { "larp-amd": { "path": build, "settings": UserSettings::nosso_melhor_larp() } }
+        });
+        std::fs::write(dir.path().join(FILE), json.to_string()).unwrap();
+        let c = Config::load(dir.path());
+        let e = &c.builds["larp-amd"];
+        assert_eq!(e.canal, Canal::Estavel);
+        assert_eq!(e.versoes.get("amd-4.6"), Some(&build));
+    }
+
+    #[test]
+    fn canal_e_versoes_sobrevivem_salvar_carregar() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = sample();
+        let e = c.builds.get_mut("larp-amd").unwrap();
+        e.canal = Canal::MaisNova;
+        e.versoes.insert("v1".into(), PathBuf::from(r"C:\B\v1"));
+        c.save(dir.path()).unwrap();
+        let l = Config::load(dir.path());
+        assert_eq!(l.builds["larp-amd"].canal, Canal::MaisNova);
+        assert_eq!(l.builds["larp-amd"].versoes["v1"], PathBuf::from(r"C:\B\v1"));
+        let texto = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(texto.contains("\"mais_nova\""));
     }
 
     #[test]
