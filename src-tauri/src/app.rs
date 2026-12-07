@@ -22,7 +22,7 @@ pub const DARNER_ID: &str = "darner";
 /// Ler-mudar-gravar o config.json um de cada vez (cliques rápidos em Configurações salvam em paralelo).
 static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn config_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn config_lock() -> std::sync::MutexGuard<'static, ()> {
     CONFIG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 

@@ -30,6 +30,9 @@ pub struct Config {
     /// Última versão do Flamingo instalada pela atualização (o automático não tenta de novo).
     #[serde(default)]
     pub ultima_tentativa: Option<String>,
+    /// Maior série da lista de estáveis já aceita (lista mais velha é recusada).
+    #[serde(default)]
+    pub serie_estaveis: u64,
     pub builds: BTreeMap<String, BuildEntry>,
     pub selected: Option<String>,
 }
@@ -49,6 +52,7 @@ impl Default for Config {
             save_de_teste: None,
             auto_atualizar: true,
             ultima_tentativa: None,
+            serie_estaveis: 0,
             builds: Default::default(),
             selected: None,
         }

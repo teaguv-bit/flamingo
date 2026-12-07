@@ -5,6 +5,7 @@ pub mod config;
 pub mod controller;
 pub mod selfupdate;
 pub mod download;
+pub mod estaveis;
 pub mod github;
 pub mod ini;
 pub mod install;
