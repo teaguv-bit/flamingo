@@ -105,7 +105,8 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 estavel: up.and_then(|u| u.estavel.clone()),
                 mais_nova: up.and_then(|u| u.mais_nova.clone()),
                 voltar: up.is_some_and(|u| u.tem_novidade && u.voltar),
-                reseta_shaders: matches!(install, Some(Install::Larp(_) | Install::Cnf(_))),
+                reseta_shaders: matches!(install, Some(Install::Larp(_) | Install::Cnf(_)))
+                    && entry.path.starts_with(cfg.builds_dir()),
             }
         })
         .collect::<Vec<_>>();
@@ -291,6 +292,9 @@ pub fn resetar_shaders(config_dir: &Path, id: &str, running: &dyn Fn() -> bool) 
     let Some(Install::Larp(l) | Install::Cnf(l)) = detect(id, &e.path) else {
         return Err("Essa build não tem essa opção.".into());
     };
+    if !l.root.starts_with(cfg.builds_dir()) {
+        return Err("Essa pasta não foi instalada pelo Flamingo; ele não apaga nada nela.".into());
+    }
     for d in ["pipelines", "shaders"] {
         let p = l.root.join("cache").join(d);
         if p.exists() {
@@ -326,8 +330,12 @@ pub fn check_updates(config_dir: &Path, fetch: Fetch, lista: Option<&Lista>) -> 
         let Some(a) = alvo(canal, src.id, lista, &releases) else { continue };
         let instalada = cfg.builds.get(src.id).and_then(|e| install::installed_tag(&e.path));
         let pos = |t: &str| releases.iter().position(|r| r.tag == t);
+        // Estável sem lista nenhuma (nunca baixada): a instalada fica onde está.
+        let estavel_sem_lista = canal == Canal::Estavel && lista.is_none();
         let tem_novidade = if a.estavel {
             instalada.as_deref().is_some_and(|i| i != a.tag)
+        } else if estavel_sem_lista {
+            false
         } else {
             is_newer(&releases, &a.tag, instalada.as_deref())
         };
@@ -497,7 +505,7 @@ pub fn install_build(
     })?;
     let version = a.versao.clone();
     let builds_dir = cfg.builds_dir();
-    let target = install::target_dir(&builds_dir, id, &version);
+    let mut target = install::target_dir(&builds_dir, id, &version);
     let ativa = cfg.builds.get(id).map(|e| e.path.clone());
     if ativa.as_deref().and_then(install::installed_tag).as_deref() == Some(a.tag.as_str()) {
         return Err(format!("A versão {version} já está instalada."));
@@ -510,6 +518,8 @@ pub fn install_build(
         .and_then(|e| e.versoes.get(&a.tag).cloned())
         .into_iter()
         .chain(std::iter::once(target.clone()))
+        // Pasta adotada (fora da pasta de builds) nunca vira destino de troca: nada se escreve nela.
+        .filter(|p| p.starts_with(&builds_dir))
         .find(|p| detect(id, p).is_some() && install::installed_tag(p).as_deref() == Some(a.tag.as_str()));
     if let Some(pasta) = ja_tem {
         if running() {
@@ -534,6 +544,18 @@ pub fn install_build(
 
     if a.sha256.is_empty() {
         return Err("Não foi possível conferir o download: essa versão não publica a verificação. Tente outra mais tarde.".into());
+    }
+    // Outra tag com o mesmo número de versão (ex.: "amd-4.5.1" e "v…-amd-4.5.1"): a pasta padrão
+    // é de uma versão em uso ou registrada; instala ao lado, com a tag no nome, e nunca apaga aquela.
+    let protegida = |p: &Path| {
+        ativa.as_deref() == Some(p) || cfg.builds.get(id).is_some_and(|e| e.versoes.values().any(|v| v == p))
+    };
+    if protegida(&target) {
+        let tag_limpa: String = a.tag.chars().map(|c| if c.is_ascii_alphanumeric() || ".-_".contains(c) { c } else { '_' }).collect();
+        target = builds_dir.join(format!("{id}-{tag_limpa}"));
+        if protegida(&target) {
+            return Err(format!("A versão {version} já está instalada."));
+        }
     }
     if target.exists() {
         // Sobra de uma instalação interrompida: os saves nunca saem da pasta antiga, então pode ir.
@@ -784,6 +806,8 @@ mod tests {
         let l = fake_larp(d.path(), None);
         std::fs::write(l.root.join("BUILD.txt"), "built, tag v2026.12.06-amd-4.5, commit x\n").unwrap();
         adopt_existing(&cfg, std::slice::from_ref(&l));
+        // Canal Mais nova: segue a última release (a Estável sem lista fica parada).
+        set_canal(&cfg, LARP_ID, Canal::MaisNova, &|| false).unwrap();
         let ups = check_updates(&cfg, &fetch_ok, None);
         assert!(ups[0].tem_novidade);
         assert_eq!(ups[0].nova, "4.5.1");
@@ -993,7 +1017,9 @@ mod tests {
         s.graficos = Level5::Alto;
         {
             let mut c = Config::load(&cfg);
-            c.builds.insert(REVICTORY_ID.into(), BuildEntry::new(old.clone(), s));
+            let mut e = BuildEntry::new(old.clone(), s);
+            e.canal = Canal::MaisNova;
+            c.builds.insert(REVICTORY_ID.into(), e);
             c.save(&cfg).unwrap();
         }
         let ups = check_updates(&cfg, &fetch_by_repo, None);
@@ -1060,13 +1086,14 @@ mod tests {
     fn resetar_shaders_apaga_so_pipelines_e_shaders() {
         let d = tempfile::tempdir().unwrap();
         let cfg = d.path().join("cfg");
-        let l = fake_larp(d.path(), None);
+        let l = fake_larp(&d.path().join("builds"), None);
         for f in ["cache/pipelines/a", "cache/shaders/b", "cache/images/c", "data/7952987A/saves/S0"] {
             let p = l.root.join(f);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, "x").unwrap();
         }
         adopt_existing(&cfg, std::slice::from_ref(&l));
+        with_builds_dir(&cfg, &d.path().join("builds"));
         assert!(resetar_shaders(&cfg, LARP_ID, &|| true).is_err());
         assert!(l.root.join("cache/pipelines/a").is_file());
         resetar_shaders(&cfg, LARP_ID, &|| false).unwrap();
@@ -1077,6 +1104,78 @@ mod tests {
         let card = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
         assert!(card.reseta_shaders);
         assert!(!card.shaders_prontos);
+    }
+
+    /// Revisão I1: a pasta adotada (fora da pasta de builds) nunca perde nada.
+    #[test]
+    fn resetar_shaders_recusa_pasta_adotada() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let l = fake_larp(&d.path().join("minha"), None);
+        std::fs::create_dir_all(l.root.join("cache/pipelines")).unwrap();
+        std::fs::write(l.root.join("cache/pipelines/a"), "x").unwrap();
+        adopt_existing(&cfg, std::slice::from_ref(&l));
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        assert!(resetar_shaders(&cfg, LARP_ID, &|| false).is_err());
+        assert!(l.root.join("cache/pipelines/a").is_file());
+        let card = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
+        assert!(!card.reseta_shaders);
+    }
+
+    /// Revisão C1: trocar de canal nunca escreve na pasta adotada, mesmo registrada em `versoes`.
+    #[test]
+    fn troca_de_canal_nao_escreve_na_pasta_adotada() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let z = d.path().join("z45.zip");
+        std::fs::write(&z, zip_bytes(TAG_45)).unwrap();
+        let adotada = install::install_larp(&z, &d.path().join("minha").join("larp-amd-4.5"), None).unwrap();
+        std::fs::create_dir_all(adotada.root.join("data/7952987A/saves")).unwrap();
+        std::fs::write(adotada.root.join("data/7952987A/saves/S0"), "original").unwrap();
+        adopt_existing(&cfg, std::slice::from_ref(&adotada));
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        // Mais nova (sem lista): baixa a 4.5.1 para a pasta de builds.
+        set_canal(&cfg, LARP_ID, Canal::MaisNova, &|| false).unwrap();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
+        let p451 = Config::load(&cfg).builds[LARP_ID].path.clone();
+        std::fs::write(p451.join("data/7952987A/saves/S0"), "jogado na 4.5.1").unwrap();
+        // De volta à Estável (4.5): não pode reaproveitar a pasta adotada.
+        set_canal(&cfg, LARP_ID, Canal::Estavel, &|| false).unwrap();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, Some(&lista(TAG_45)), &cfg.join("bk"), 0).unwrap();
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert_ne!(e.path, adotada.root);
+        assert!(e.path.starts_with(d.path().join("builds")));
+        assert_eq!(std::fs::read_to_string(adotada.root.join("data/7952987A/saves/S0")).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(e.path.join("data/7952987A/saves/S0")).unwrap(), "jogado na 4.5.1");
+    }
+
+    /// Revisão C2: duas tags com o mesmo número de versão não apagam a pasta ativa.
+    #[test]
+    fn mesma_versao_com_outra_tag_nao_apaga_pasta_ativa() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let p = com_451(&cfg, &d.path().join("builds"));
+        std::fs::create_dir_all(p.join("data/7952987A/saves")).unwrap();
+        std::fs::write(p.join("data/7952987A/saves/S0"), "meu").unwrap();
+        // A lista aponta "amd-4.5.1" (outra tag, mesma versão "4.5.1").
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, Some(&lista("amd-4.5.1")), &cfg.join("bk"), 0).unwrap();
+        assert_eq!(std::fs::read_to_string(p.join("data/7952987A/saves/S0")).unwrap(), "meu");
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert_ne!(e.path, p);
+        assert_eq!(std::fs::read_to_string(e.path.join("data/7952987A/saves/S0")).unwrap(), "meu");
+    }
+
+    /// Revisão I2: Estável sem lista nenhuma não leva a build instalada para a versão não testada.
+    #[test]
+    fn estavel_sem_lista_nao_atualiza_instalada() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, Some(&lista(TAG_45)), &cfg.join("bk"), 0).unwrap();
+        assert!(!check_updates(&cfg, &fetch_ok, None)[0].tem_novidade);
+        // Na Mais nova, sim.
+        set_canal(&cfg, LARP_ID, Canal::MaisNova, &|| false).unwrap();
+        assert!(check_updates(&cfg, &fetch_ok, None)[0].tem_novidade);
     }
 
     // ---------- canais (Estável / Mais nova) ----------
