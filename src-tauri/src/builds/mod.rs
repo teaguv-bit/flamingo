@@ -121,7 +121,8 @@ impl Install {
     }
     pub fn shaders_prontos(&self) -> bool {
         let cache = match self {
-            Install::Larp(l) | Install::Cnf(l) => l.root.join("cache"),
+            // dstorage/images ficam mesmo sem shaders: o que conta são as pipelines.
+            Install::Larp(l) | Install::Cnf(l) => l.root.join("cache").join("pipelines"),
             Install::Revictory(r) => r.home.join("cache"),
             Install::Darner(r) => r.home.join("cache"),
         };
@@ -221,6 +222,21 @@ mod tests {
         assert_eq!(i.logs_dir(), root.join("logs"));
         assert!(!i.shaders_prontos());
         assert!(Install::detect(Kind::Larp, d.path()).is_none());
+    }
+
+    #[test]
+    fn larp_shaders_ready_only_with_pipelines() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fake_larp(d.path());
+        let i = Install::detect(Kind::Larp, &root).unwrap();
+        // dstorage/images não são shaders: sem pipelines, a primeira partida ainda compila.
+        std::fs::create_dir_all(root.join("cache/dstorage")).unwrap();
+        std::fs::write(root.join("cache/dstorage/x"), "x").unwrap();
+        assert!(!i.shaders_prontos());
+        std::fs::create_dir_all(root.join("cache/pipelines")).unwrap();
+        assert!(!i.shaders_prontos());
+        std::fs::write(root.join("cache/pipelines/p"), "x").unwrap();
+        assert!(i.shaders_prontos());
     }
 
     #[test]

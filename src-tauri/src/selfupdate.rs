@@ -143,6 +143,7 @@ mod tests {
             tag: tag.into(),
             titulo: tag.into(),
             resumo: String::new(),
+            recompila: false,
             publicada: String::new(),
             prerelease: pre,
             assets: names.iter().map(|n| asset(n)).collect(),

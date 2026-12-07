@@ -190,15 +190,18 @@ async function drawSaves() {
 }
 
 // ---------- instalar / atualizar ----------
-const FASES = { baixando: 'Baixando', instalando: 'Instalando…', pronto: 'Pronto' };
+const FASES = { baixando: 'Baixando', instalando: 'Instalando…', copiando: 'Trazendo o cache da versão anterior', pronto: 'Pronto' };
 
 api.onInstallProgress(({ id, fase, feito, total }) => {
   document.querySelectorAll(`[data-progress-for="${id}"]`).forEach((p) => {
     p.hidden = false;
-    const pct = fase === 'baixando' && total ? Math.floor((feito * 100) / total) : fase === 'baixando' ? 0 : 100;
+    const contado = fase === 'baixando' || fase === 'copiando';
+    const pct = contado ? (total ? Math.floor((feito * 100) / total) : 0) : 100;
     p.querySelector('.progress-fill').style.width = `${pct}%`;
-    p.querySelector('.progress-text').textContent =
-      fase === 'baixando' ? `${FASES[fase]} ${pct}% · ${Math.round(feito / 1048576)} de ${Math.round(total / 1048576)} MB` : FASES[fase];
+    let texto = FASES[fase];
+    if (fase === 'baixando') texto = `${FASES[fase]} ${pct}% · ${Math.round(feito / 1048576)} de ${Math.round(total / 1048576)} MB`;
+    if (fase === 'copiando') texto = `${FASES[fase]} ${pct}%`;
+    p.querySelector('.progress-text').textContent = texto;
   });
 });
 

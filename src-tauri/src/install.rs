@@ -114,6 +114,8 @@ pub fn update_larp(
     target: &Path,
     game_dir: Option<&Path>,
     cache: CacheMode,
+    recompila: bool,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<LarpInstall> {
     let new = install_larp(zip, target, game_dir)?;
     // Saves e configurações são COPIADOS: a pasta antiga nunca perde nada. Se a cópia falhar,
@@ -133,24 +135,93 @@ pub fn update_larp(
         let _ = std::fs::remove_dir_all(target);
         return Err(e);
     }
-    // O cache de shaders só economiza tempo: se não der para trazer, o jogo refaz.
+    // O cache só economiza tempo: se não der para trazer, o jogo refaz. Quando a release pede
+    // para recompilar, shaders e pipelines antigos ficam na pasta antiga.
     let from = old.root.join("cache");
     if from.is_dir() {
         let to = new.root.join("cache");
-        let moved = (|| {
-            if to.exists() {
-                std::fs::remove_dir_all(&to)?;
-            }
-            match cache {
-                CacheMode::Move => move_dir(&from, &to),
-                CacheMode::Copy => copy_dir(&from, &to),
-            }
-        })();
-        if let Err(e) = moved {
-            eprintln!("flamingo: cache de shaders não foi trazido ({e})");
+        if let Err(e) = bring_cache(&from, &to, cache, recompila, progress) {
+            eprintln!("flamingo: cache não foi trazido ({e})");
         }
     }
     Ok(new)
+}
+
+const SHADER_DIRS: [&str; 2] = ["pipelines", "shaders"];
+
+fn bring_cache(
+    from: &Path,
+    to: &Path,
+    mode: CacheMode,
+    recompila: bool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> io::Result<()> {
+    if to.exists() {
+        std::fs::remove_dir_all(to)?;
+    }
+    std::fs::create_dir_all(to)?;
+    let mut items = Vec::new();
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if recompila && SHADER_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+            continue;
+        }
+        items.push(entry.path());
+    }
+    let total: u64 = items.iter().map(|p| count_files(p)).sum();
+    let mut feito = 0;
+    progress(0, total);
+    for item in items {
+        let dest = to.join(item.file_name().unwrap_or_default());
+        if matches!(mode, CacheMode::Move) && std::fs::rename(&item, &dest).is_ok() {
+            feito += count_files(&dest);
+            progress(feito, total);
+            continue;
+        }
+        if item.is_dir() {
+            copy_dir_progress(&item, &dest, &mut |n| {
+                feito += n;
+                progress(feito, total);
+            })?;
+        } else {
+            std::fs::copy(&item, &dest)?;
+            feito += 1;
+            progress(feito, total);
+        }
+        if matches!(mode, CacheMode::Move) {
+            if item.is_dir() {
+                std::fs::remove_dir_all(&item)?;
+            } else {
+                std::fs::remove_file(&item)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn count_files(p: &Path) -> u64 {
+    if p.is_dir() {
+        std::fs::read_dir(p).map(|d| d.flatten().map(|e| count_files(&e.path())).sum()).unwrap_or(0)
+    } else {
+        1
+    }
+}
+
+/// Como `copy_dir`, avisando a cada arquivo copiado.
+fn copy_dir_progress(from: &Path, to: &Path, done: &mut dyn FnMut(u64)) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_progress(&entry.path(), &dest, done)?;
+        } else {
+            std::fs::copy(entry.path(), dest)?;
+            done(1);
+        }
+    }
+    Ok(())
 }
 
 /// Builds de um exe só: põe o exe baixado em `<target>` (via `<target>.tmp`) com o FLAMINGO-TAG.txt.
@@ -298,7 +369,7 @@ mod tests {
         std::fs::create_dir_all(old.root.join("cache")).unwrap();
         std::fs::write(old.root.join("cache/pipelines.bin"), "cache").unwrap();
         std::fs::write(old.root.join("bindings.ini"), "keys").unwrap();
-        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Move).unwrap();
+        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Move, false, &mut |_, _| {}).unwrap();
         assert_eq!(std::fs::read_to_string(new.root.join("data/7952987A/saves/SARC0000")).unwrap(), "save");
         assert_eq!(std::fs::read_to_string(new.root.join("cache/pipelines.bin")).unwrap(), "cache");
         assert_eq!(std::fs::read_to_string(new.root.join("bindings.ini")).unwrap(), "keys");
@@ -314,12 +385,53 @@ mod tests {
         std::fs::write(old.root.join("data/7952987A/saves/S0"), "save").unwrap();
         std::fs::create_dir_all(old.root.join("cache")).unwrap();
         std::fs::write(old.root.join("cache/p.bin"), "c").unwrap();
-        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Copy).unwrap();
+        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Copy, false, &mut |_, _| {}).unwrap();
         assert_eq!(std::fs::read_to_string(new.root.join("data/7952987A/saves/S0")).unwrap(), "save");
         assert_eq!(std::fs::read_to_string(new.root.join("cache/p.bin")).unwrap(), "c");
         // A pasta antiga continua inteira (adotada de outra pasta).
         assert!(old.root.join("data/7952987A/saves/S0").is_file());
         assert!(old.root.join("cache/p.bin").is_file());
+    }
+
+    fn old_with_full_cache(d: &Path, z: &Path) -> LarpInstall {
+        let old = install_larp(z, &d.join("old"), None).unwrap();
+        for f in ["pipelines/a.bin", "shaders/b.bin", "dstorage/c.bin", "images/d.bin", "images/e.bin"] {
+            let p = old.root.join("cache").join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        old
+    }
+
+    #[test]
+    fn recompile_leaves_old_shaders_behind() {
+        for mode in [CacheMode::Copy, CacheMode::Move] {
+            let d = tempfile::tempdir().unwrap();
+            let z = d.path().join("larp.zip");
+            make_zip(&z, LARP_FILES);
+            let old = old_with_full_cache(d.path(), &z);
+            let new = update_larp(&old, &z, &d.path().join("new"), None, mode, true, &mut |_, _| {}).unwrap();
+            assert!(!new.root.join("cache/pipelines").exists());
+            assert!(!new.root.join("cache/shaders").exists());
+            assert!(new.root.join("cache/dstorage/c.bin").is_file());
+            assert!(new.root.join("cache/images/e.bin").is_file());
+            // Os shaders antigos continuam na pasta antiga.
+            assert!(old.root.join("cache/pipelines/a.bin").is_file());
+        }
+    }
+
+    #[test]
+    fn cache_copy_reports_file_progress() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("larp.zip");
+        make_zip(&z, LARP_FILES);
+        let old = old_with_full_cache(d.path(), &z);
+        let mut passos = Vec::new();
+        update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Copy, false, &mut |f, t| passos.push((f, t)))
+            .unwrap();
+        assert_eq!(passos.first(), Some(&(0, 5)));
+        assert_eq!(passos.last(), Some(&(5, 5)));
+        assert!(passos.windows(2).all(|w| w[0].0 <= w[1].0));
     }
 
     #[test]
@@ -336,7 +448,7 @@ mod tests {
         entries.push(("data", "not a folder"));
         make_zip(&bad, &entries);
         let target = d.path().join("new");
-        assert!(update_larp(&old, &bad, &target, None, CacheMode::Move).is_err());
+        assert!(update_larp(&old, &bad, &target, None, CacheMode::Move, false, &mut |_, _| {}).is_err());
         assert!(!target.exists());
         assert_eq!(std::fs::read_to_string(old.root.join("data/7952987A/saves/S0")).unwrap(), "save");
     }

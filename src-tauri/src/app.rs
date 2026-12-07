@@ -331,6 +331,8 @@ fn load_from(cfg: &Path, id: &str, backups: &Path, from: &Path, now: u64, runnin
 pub enum Fase {
     Baixando,
     Instalando,
+    /// Trazendo o cache da versão anterior (feito/total = arquivos).
+    Copiando,
     Pronto,
 }
 
@@ -384,7 +386,9 @@ pub fn install_build(
                     // Build que não foi o Flamingo que instalou (adotada de outra pasta): não tira nada de lá.
                     let mode =
                         if old.root.starts_with(&builds_dir) { install::CacheMode::Move } else { install::CacheMode::Copy };
-                    install::update_larp(old, &file, &target, game, mode)
+                    install::update_larp(old, &file, &target, game, mode, rel.recompila, &mut |feito, total| {
+                        progress(Fase::Copiando, feito, total)
+                    })
                 }
                 None => install::install_larp(&file, &target, game),
             }
@@ -698,7 +702,9 @@ mod tests {
         std::fs::write(old.root.join("data/7952987A/saves/S0"), "save").unwrap();
         adopt_existing(&cfg, std::slice::from_ref(&old));
         with_builds_dir(&cfg, &d.path().join("builds"));
-        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}).unwrap();
+        let mut fases = Vec::new();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |f, _, _| fases.push(f)).unwrap();
+        assert!(fases.contains(&Fase::Copiando));
         assert!(old.root.join("cache/p.bin").is_file());
         assert!(old.root.join("data/7952987A/saves/S0").is_file());
         let e = &Config::load(&cfg).builds[LARP_ID];

@@ -17,6 +17,8 @@ pub struct Release {
     pub titulo: String,
     /// O texto da release sem títulos de markdown, até 280 caracteres.
     pub resumo: String,
+    /// A release pede para compilar shaders e pipelines do zero ("Shader recompile: yes").
+    pub recompila: bool,
     pub publicada: String,
     pub prerelease: bool,
     pub assets: Vec<Asset>,
@@ -54,6 +56,7 @@ pub fn parse_releases(json: &str) -> Result<Vec<Release>, String> {
         .map(|r| Release {
             titulo: r.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| r.tag_name.clone()),
             resumo: summary(r.body.as_deref().unwrap_or("")),
+            recompila: pede_recompilar(r.body.as_deref().unwrap_or("")),
             publicada: r.published_at.unwrap_or_default(),
             prerelease: r.prerelease,
             tag: r.tag_name,
@@ -80,12 +83,18 @@ fn summary(body: &str) -> String {
         .map(|l| l.trim_start_matches(['-', '*', '>', ' ']))
         .collect::<Vec<_>>()
         .join(" ")
-        .replace(['#', '`'], "");
+        .replace(['#', '`', '*'], "");
     if text.chars().count() <= 280 {
         return text;
     }
     let cut: String = text.chars().take(279).collect();
     format!("{}…", cut.trim_end())
+}
+
+/// "**Shader recompile: yes**" no texto da release (o autor recomenda compilar do zero).
+fn pede_recompilar(body: &str) -> bool {
+    let t = body.replace('*', "").to_lowercase();
+    t.split("shader recompile:").skip(1).any(|resto| resto.trim_start().starts_with("yes"))
 }
 
 /// Cliente HTTPS com o TLS do próprio Windows (SChannel): nada de biblioteca de criptografia extra.
@@ -161,6 +170,26 @@ mod tests {
         let r = fetch_releases("iceboerg00/larp-amd").unwrap();
         assert!(r.iter().any(|x| x.assets.iter().any(|a| a.sha256.is_some())));
         println!("mais nova: {}", r[0].tag);
+    }
+
+    #[test]
+    fn summary_drops_bold_markers() {
+        let json = r#"[{"tag_name":"v1","body":"**Crash fixed.** Please update.\n\n**Shader recompile: yes**, once."}]"#;
+        let r = &parse_releases(json).unwrap()[0];
+        assert_eq!(r.resumo, "Crash fixed. Please update. Shader recompile: yes, once.");
+    }
+
+    #[test]
+    fn detects_full_shader_recompile() {
+        let body = |b: &str| {
+            let json = serde_json::json!([{ "tag_name": "v1", "body": b }]).to_string();
+            parse_releases(&json).unwrap()[0].recompila
+        };
+        assert!(body("**Shader recompile: yes**, once (about 13 minutes)"));
+        assert!(body("shader recompile: YES"));
+        assert!(!body("**Shader recompile: no**"));
+        assert!(!body("Crash fixed."));
+        assert!(parse_releases(LARP).unwrap()[0].recompila);
     }
 
     #[test]

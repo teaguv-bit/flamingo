@@ -55,11 +55,12 @@ async fn install_build(window: tauri::WebviewWindow, id: String) -> Result<Strin
     let handle = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let mut last_pct = u64::MAX;
+        // Um aviso por fase e por ponto percentual (o cache tem centenas de milhares de arquivos).
+        let mut last = None;
         let mut progress = |fase: app::Fase, feito: u64, total: u64| {
             let pct = if total > 0 { feito * 100 / total } else { 0 };
-            if fase != app::Fase::Baixando || pct != last_pct {
-                last_pct = pct;
+            if last != Some((fase, pct)) {
+                last = Some((fase, pct));
                 let _ = handle.emit(
                     "install-progress",
                     serde_json::json!({ "id": id, "fase": fase, "feito": feito, "total": total }),
