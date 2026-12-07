@@ -67,6 +67,8 @@ pub struct BuildCard {
     pub mais_nova: Option<String>,
     /// A versão alvo é mais velha que a instalada ("Trocar para", não "Atualizar").
     pub voltar: bool,
+    /// A tela pode oferecer "Recompilar shaders" (larp/CNF).
+    pub reseta_shaders: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +105,7 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 estavel: up.and_then(|u| u.estavel.clone()),
                 mais_nova: up.and_then(|u| u.mais_nova.clone()),
                 voltar: up.is_some_and(|u| u.tem_novidade && u.voltar),
+                reseta_shaders: matches!(install, Some(Install::Larp(_) | Install::Cnf(_))),
             }
         })
         .collect::<Vec<_>>();
@@ -129,6 +132,7 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 estavel: up.and_then(|u| u.estavel.clone()),
                 mais_nova: up.and_then(|u| u.mais_nova.clone()),
                 voltar: false,
+                reseta_shaders: false,
             });
         }
     }
@@ -274,6 +278,26 @@ pub fn alvo(canal: Canal, id: &str, lista: Option<&Lista>, releases: &[Release])
         tag: rel.tag,
         estavel: false,
     })
+}
+
+/// Apaga shaders e pipelines da versão ativa (larp/CNF): a próxima partida compila do zero.
+/// Saves e o resto do cache ficam.
+pub fn resetar_shaders(config_dir: &Path, id: &str, running: &dyn Fn() -> bool) -> Result<(), String> {
+    if running() {
+        return Err("Feche o jogo antes de recompilar os shaders.".into());
+    }
+    let cfg = Config::load(config_dir);
+    let e = cfg.builds.get(id).ok_or("Instale a build primeiro.")?;
+    let Some(Install::Larp(l) | Install::Cnf(l)) = detect(id, &e.path) else {
+        return Err("Essa build não tem essa opção.".into());
+    };
+    for d in ["pipelines", "shaders"] {
+        let p = l.root.join("cache").join(d);
+        if p.exists() {
+            std::fs::remove_dir_all(&p).map_err(|e| install_error_text(&e))?;
+        }
+    }
+    Ok(())
 }
 
 /// Muda o canal de uma build instalada (a troca de versão vem depois, pelo install_build).
@@ -1030,6 +1054,29 @@ mod tests {
         let e = &Config::load(&cfg).builds[DARNER_ID];
         assert!(e.path.join("darner.exe").is_file());
         assert!(e.path.ends_with("darner-2026.12.04.01"));
+    }
+
+    #[test]
+    fn resetar_shaders_apaga_so_pipelines_e_shaders() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let l = fake_larp(d.path(), None);
+        for f in ["cache/pipelines/a", "cache/shaders/b", "cache/images/c", "data/7952987A/saves/S0"] {
+            let p = l.root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        adopt_existing(&cfg, std::slice::from_ref(&l));
+        assert!(resetar_shaders(&cfg, LARP_ID, &|| true).is_err());
+        assert!(l.root.join("cache/pipelines/a").is_file());
+        resetar_shaders(&cfg, LARP_ID, &|| false).unwrap();
+        assert!(!l.root.join("cache/pipelines").exists());
+        assert!(!l.root.join("cache/shaders").exists());
+        assert!(l.root.join("cache/images/c").is_file());
+        assert!(l.root.join("data/7952987A/saves/S0").is_file());
+        let card = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
+        assert!(card.reseta_shaders);
+        assert!(!card.shaders_prontos);
     }
 
     // ---------- canais (Estável / Mais nova) ----------

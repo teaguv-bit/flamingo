@@ -99,6 +99,17 @@ function drawMain() {
     onOpenSettings: () => onSelect({ kind: 'settings', id: card.id }),
     onOpenPath: (kind) => api.openPath(kind, card.id).catch((e) => showToast(String(e), 'error')),
     onInstall: install,
+    onCanal: (canal) => trocarCanal(card.id, canal),
+    onResetShaders: async () => {
+      try {
+        await api.resetarShaders(card.id);
+        showToast('Shaders apagados. A próxima partida compila tudo de novo.', 'info', 8000);
+        await loadState();
+      } catch (e) {
+        showToast(String(e), 'error', 10000);
+      }
+      if (active.kind === 'build') drawMain();
+    },
     installing,
   });
   drift();
@@ -204,6 +215,20 @@ api.onInstallProgress(({ id, fase, feito, total }) => {
     p.querySelector('.progress-text').textContent = texto;
   });
 });
+
+/** Grava o canal e já deixa a build na versão dele (troca de pasta ou download). */
+async function trocarCanal(id, canal) {
+  try {
+    await api.setCanal(id, canal);
+    updates = await api.checkUpdates();
+    await loadState();
+    if (state.builds.find((b) => b.id === id)?.nova_versao) await install(id);
+    else if (active.kind === 'build') drawMain();
+  } catch (e) {
+    showToast(String(e), 'error', 12000);
+    if (active.kind === 'build') drawMain();
+  }
+}
 
 async function install(id) {
   if (installing) return;

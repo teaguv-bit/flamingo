@@ -317,3 +317,11 @@ body.is-welcome #sidebar { display: none; }
 /* ---------- atualizar sozinho ---------- */
 .toggle { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: #e8e8f2; }
 .toggle input { width: 18px; height: 18px; accent-color: var(--pink); cursor: pointer; }
+
+/* ---------- seletor de versão (Estável / Mais nova) ---------- */
+.canal { display: flex; gap: 6px; padding: 4px; border-radius: var(--r-md); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.canal-opt { flex: 1; padding: 9px 12px; border-radius: calc(var(--r-md) - 3px); font-size: 13px; font-weight: 600; color: var(--muted); }
+.canal-opt:hover:not(:disabled) { color: #e8e8f2; }
+.canal-opt[aria-pressed="true"] { background: #232539; color: #fff; box-shadow: inset 0 0 0 1px var(--pink); }
+.canal-opt:disabled { opacity: .6; cursor: default; }
+.canal-note { font-weight: 400; opacity: .8; }

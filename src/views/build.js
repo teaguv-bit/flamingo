@@ -6,7 +6,7 @@ import { wirePlayButton } from '../anim.js';
  * Tela da build. `onPlay(preset)` devolve uma Promise (resolve = jogo iniciando, rejeita = mensagem).
  * `onOpenSettings()` abre Configurações; `onOpenPath(kind)` abre 'jogo' ou 'logs' no Explorer.
  */
-export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPath, onInstall, installing = null }) {
+export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPath, onInstall, onCanal, onResetShaders, installing = null }) {
   const mine = installing === card.id;
   const st = card.settings;
   const amd = system.gpu_vendor === 'amd';
@@ -28,7 +28,8 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
           ${card.instalada ? '<span class="pill pill-ok">Instalada</span>' : '<span class="pill pill-muted">Não instalada</span>'}
           ${card.instalada ? (card.shaders_prontos ? '<span class="pill pill-ok">Shaders prontos</span>' : '<span class="pill pill-muted">Shaders preparados na primeira partida</span>') : ''}
           ${card.aviso ? '<span class="pill pill-warn">Experimental</span>' : ''}
-          ${card.instalada && card.nova_versao ? `<span class="pill pill-warn">Nova versão ${esc(card.nova_versao)}</span>` : ''}
+          ${card.instalada ? versionPill() : ''}
+          ${card.instalada && card.nova_versao ? `<span class="pill pill-warn">${card.voltar ? 'Estável' : 'Nova versão'} ${esc(card.nova_versao)}</span>` : ''}
         </div>
       </div>
     </section>
@@ -44,9 +45,29 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
             <button class="shortcut" data-open="jogo">${icon('pasta')}<span>Pasta do jogo</span></button>
             ${card.instalada ? `<button class="shortcut" data-open="logs">${icon('logs')}<span>Abrir logs</span></button>` : ''}
           </div>
+          ${card.instalada && card.reseta_shaders ? `<button class="link" data-reset-shaders ${installing != null ? 'disabled' : ''}>Recompilar shaders</button>
+          <p class="news-note">Apaga os shaders desta versão; a próxima partida compila tudo de novo (demora). Saves ficam.</p>` : ''}
         </div>
       </div>
     </section>`;
+
+  function versionPill() {
+    if (!card.estavel) return '<span class="pill pill-muted">Sem versão estável ainda</span>';
+    return card.versao === card.estavel
+      ? '<span class="pill pill-ok">Estável</span>'
+      : '<span class="pill pill-warn">Não testada</span>';
+  }
+
+  function canalSwitch() {
+    if (!card.estavel) return '';
+    const off = installing != null ? 'disabled' : '';
+    const btn = (canal, rotulo) =>
+      `<button class="canal-opt" data-canal="${canal}" aria-pressed="${card.canal === canal}" ${off}>${rotulo}</button>`;
+    return `<div class="canal" role="group" aria-label="Versão">
+        ${btn('estavel', `Estável · ${esc(card.estavel)}`)}
+        ${btn('mais_nova', `Mais nova · ${esc(card.mais_nova ?? '?')} <span class="canal-note">(não testada)</span>`)}
+      </div>`;
+  }
 
   function installColumn() {
     const size = card.download_mb ? `${card.download_mb} MB` : 'O download';
@@ -65,6 +86,15 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
   }
 
   function newsPanel() {
+    if (card.voltar) {
+      return `<div class="panel panel-news">
+        <h2 class="panel-title">Versão estável</h2>
+        <p class="news-text">A versão testada desta build é a ${esc(card.nova_versao)}.</p>
+        <button class="btn-ghost" data-install ${installing != null ? 'disabled' : ''}>Trocar para ${esc(card.nova_versao)}</button>
+        <p class="news-note">Seus saves vão junto (com backup).</p>
+        ${progressBar()}
+      </div>`;
+    }
     return `<div class="panel panel-news">
         <h2 class="panel-title">Novidades</h2>
         <p class="news-text">${esc(card.novidades ?? '')}</p>
@@ -123,6 +153,7 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
         ? `<dl class="kv"><dt>Predefinição</dt><dd>${DARNER_PRESET[st.predefinicao_darner]}</dd></dl>`
         : '<p class="empty">Gráficos de fábrica do console escolhido.</p>';
     return `<div class="col-play">
+        ${canalSwitch()}
         ${card.aviso ? `<p class="build-warn">${esc(card.aviso)}</p>` : ''}
         <button class="play-main" data-preset="${main}" ${can}>
           <span class="play-sweep"></span>
@@ -162,6 +193,30 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
     }),
   );
   el.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => onOpenPath(b.dataset.open)));
+  el.querySelectorAll('[data-canal]').forEach((b) =>
+    b.addEventListener('click', () => {
+      if (b.dataset.canal === card.canal) return;
+      el.querySelectorAll('[data-canal]').forEach((x) => (x.disabled = true));
+      onCanal(b.dataset.canal);
+    }),
+  );
+  // Dois cliques: o primeiro só pede confirmação.
+  const reset = el.querySelector('[data-reset-shaders]');
+  let armado = null;
+  reset?.addEventListener('click', async () => {
+    if (!armado) {
+      reset.textContent = 'Clique de novo para confirmar';
+      armado = setTimeout(() => {
+        armado = null;
+        reset.textContent = 'Recompilar shaders';
+      }, 4000);
+      return;
+    }
+    clearTimeout(armado);
+    armado = null;
+    reset.disabled = true;
+    await onResetShaders();
+  });
 
   const buttons = [...el.querySelectorAll('[data-preset]')];
   buttons.forEach((btn) => {

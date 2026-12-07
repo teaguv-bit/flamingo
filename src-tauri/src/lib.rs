@@ -93,6 +93,14 @@ fn estaveis_agora() -> Option<estaveis::Lista> {
     estaveis::carregar(&config::config_dir(), &estaveis::baixar_raw, &selfupdate::CHAVE)
 }
 
+#[tauri::command]
+fn resetar_shaders(id: String) -> Result<(), String> {
+    if app::is_installing() {
+        return Err("Espere a instalação terminar.".into());
+    }
+    app::resetar_shaders(&config::config_dir(), &id, &launch::game_running)
+}
+
 /// Estável ou Mais nova para uma build (a troca de versão vem com install_build).
 #[tauri::command]
 fn set_canal(id: String, canal: config::Canal) -> Result<(), String> {
@@ -368,6 +376,7 @@ pub fn run() {
             set_auto_atualizar,
             atualizar_flamingo,
             set_canal,
+            resetar_shaders,
             backup_saves,
             restore_saves,
             load_test_save,
