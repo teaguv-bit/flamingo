@@ -17,7 +17,8 @@ pub const LARP_AMD: BuildSource = BuildSource {
     nome: "larp-amd",
     repo: "iceboerg00/larp-amd",
     prerelease: false,
-    asset: |n| n.starts_with("larp-amd-fix-") && n.ends_with(".zip"),
+    // larp-amd-fix-4.5.1.zip (até 4.5.1) ou larp-amd-4.6.zip (desde 4.6)
+    asset: |n| n.starts_with("larp-amd-") && n.ends_with(".zip"),
     kind: crate::builds::Kind::Larp,
 };
 
@@ -68,6 +69,15 @@ pub fn latest(releases: &[Release], src: &BuildSource) -> Option<(Release, Asset
 mod tests {
     use super::*;
     use crate::github::parse_releases;
+
+    #[test]
+    fn larp_accepts_old_and_new_zip_names() {
+        // até 4.5.1: larp-amd-fix-4.5.1.zip; desde 4.6: larp-amd-4.6.zip
+        assert!((LARP_AMD.asset)("larp-amd-fix-4.5.1.zip"));
+        assert!((LARP_AMD.asset)("larp-amd-4.6.zip"));
+        assert!(!(LARP_AMD.asset)("larp-amd-4.6-source.tar.gz"));
+        assert!(!(LARP_AMD.asset)("outra-coisa.zip"));
+    }
 
     #[test]
     fn larp_latest_is_451_zip() {

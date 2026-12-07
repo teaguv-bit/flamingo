@@ -116,6 +116,9 @@ pub fn fetch_releases(repo: &str) -> Result<Vec<Release>, String> {
 
 /// `v2026.12.06-amd-4.5.1` -> `4.5.1`; tags sem `-amd-` ficam sem o `v`.
 pub fn display_version(tag: &str) -> String {
+    if let Some(v) = tag.strip_prefix("amd-") {
+        return v.to_owned();
+    }
     match tag.rfind("-amd-") {
         Some(i) => tag[i + 5..].to_owned(),
         None => tag.trim_start_matches('v').to_owned(),
@@ -163,6 +166,8 @@ mod tests {
     #[test]
     fn display_versions() {
         assert_eq!(display_version("v2026.12.06-amd-4.5.1"), "4.5.1");
+        // desde a 4.6 a tag é só "amd-4.6"
+        assert_eq!(display_version("amd-4.6"), "4.6");
         assert_eq!(display_version("v3.6"), "3.6");
         assert_eq!(display_version("v2026.12.04.01"), "2026.12.04.01");
     }
