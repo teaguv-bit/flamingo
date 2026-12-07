@@ -1,0 +1,86 @@
+[
+ {
+  "tag_name": "v1.2.3",
+  "name": "LARP v1.2.3",
+  "body": "## LARP `v1.2.3`: 58 community fixes and additions (Windows NVIDIA)\n\n> **NVIDIA on Windows.** Updating from `v1.2.2` keeps your shader cache and pipelines: **no rebuild, no long first start.** Coming from `v1.2.1` or older, the one-time pipeline rebuild from [`v1.2.2`](https://github.com/larpcity/larp/releases/tag/v1.2.2) applies (it fixes the square shadows).\n> **AMD and Linux / Steam Deck:** bui",
+  "published_at": "2026-12-07T04:27:31Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "larp-v1.2.3-windows-FULL.zip",
+    "size": 133626261,
+    "digest": "sha256:fe327978f17801c4fb8e0afb344db21d95fe9382c462578db70c8adf6fd37449",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3/larp-v1.2.3-windows-FULL.zip"
+   },
+   {
+    "name": "larp-v1.2.3-windows-UPDATE.zip",
+    "size": 17741647,
+    "digest": "sha256:ff6b23208ea651117d78908fa6c2b6804b7bf2022fe4de68cdccba21e6179aca",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3/larp-v1.2.3-windows-UPDATE.zip"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.2.3-linux.1",
+  "name": "LARP v1.2.3-linux.1 (Linux, FSR 4 Proton) [Pre-release Test]",
+  "body": "## LARP `v1.2.3-linux.1`: Linux / Steam Deck (Proton) [Pre-release Test]\n\n**AMD on Linux: FSR 4 in place of FSR 3.1, with a Proton that can run it.** Scripts only: `larp.exe` is the same as in [`v1.2.3-linux`](https://github.com/larpcity/larp/releases/tag/v1.2.3-linux), so **your shader cache is kept (no rebuild)**. NVIDIA players gain nothing here and can skip it.\n\n> [!WARNING]\n> **This is a test",
+  "published_at": "2026-12-07T07:29:38Z",
+  "prerelease": true,
+  "assets": [
+   {
+    "name": "larp-v1.2.3-linux.1-linux-FULL.zip",
+    "size": 133844657,
+    "digest": "sha256:1e168d21a0dc693abd8da6fc4e63f37bfcb3bba7a16383b1182b4279ebe611de",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-linux.1/larp-v1.2.3-linux.1-linux-FULL.zip"
+   },
+   {
+    "name": "larp-v1.2.3-linux.1-linux-UPDATE.zip",
+    "size": 17959996,
+    "digest": "sha256:6b7a9e525faf1c6292bac2c28469ab9454dd516ce1df5ad36d8e3be381903c8e",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-linux.1/larp-v1.2.3-linux.1-linux-UPDATE.zip"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.2.3-amd.2",
+  "name": "LARP v1.2.3-amd.2 (Windows AMD, FSR frame generation version option) [Pre-release Test]",
+  "body": "## LARP `v1.2.3-amd.2`: Windows (AMD Radeon) [Pre-release Test]\n\n**A small update to `v1.2.3-amd.1`.** The RX 9000 shader crash fix and the shader cache are unchanged: coming from `v1.2.3-amd.1`, nothing is rebuilt.\n\n> [!WARNING]\n> **This is a test build.** We have no AMD card; everything here was tested on an NVIDIA card (see \"What was tested\"). Keep your old folder until this one works for you.\n",
+  "published_at": "2026-12-07T12:42:50Z",
+  "prerelease": true,
+  "assets": [
+   {
+    "name": "larp-v1.2.3-amd.2-windows-amd-FULL.zip",
+    "size": 134392413,
+    "digest": "sha256:dd933db411aed5e8d1d5c81eff6d22751005be16c0721b240b7400e663de090b",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-amd.2/larp-v1.2.3-amd.2-windows-amd-FULL.zip"
+   },
+   {
+    "name": "larp-v1.2.3-amd.2-windows-amd-UPDATE.zip",
+    "size": 18503547,
+    "digest": "sha256:fbeb61a5235d9b487aadbdf5d2d21a512f3031393b960a7902f49bae1767f3e7",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-amd.2/larp-v1.2.3-amd.2-windows-amd-UPDATE.zip"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.2.3-amd.1",
+  "name": "LARP v1.2.3-amd.1 (Windows AMD, RX 9000 shader crash fix) [Pre-release Test]",
+  "body": "## LARP `v1.2.3-amd.1`: Windows (AMD Radeon) [Pre-release Test]\n\n**For RX 9000 cards (RX 9060 XT, 9070, 9070 XT) that crash while the shaders are built** (`exit -1073741819`, `amdxc64.dll+0x861b9f`). Also new for every AMD card: a way to pick the FSR frame generation version, and a log line that shows how evenly frame generation's pictures reach the screen.\n\n> [!WARNING]\n> **This is a test build, ",
+  "published_at": "2026-12-07T08:25:20Z",
+  "prerelease": true,
+  "assets": [
+   {
+    "name": "larp-v1.2.3-amd.1-windows-amd-FULL.zip",
+    "size": 134386125,
+    "digest": "sha256:4b39b9737a7168f9793836d59d8f9911ee0f727ac6915fb6054f7f89b07ccd56",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-amd.1/larp-v1.2.3-amd.1-windows-amd-FULL.zip"
+   },
+   {
+    "name": "larp-v1.2.3-amd.1-windows-amd-UPDATE.zip",
+    "size": 18497387,
+    "digest": "sha256:530dcfc7693eacb15ab866510a099eb6133655fe224d45dfdd1e05b24d08ad18",
+    "browser_download_url": "https://github.com/larpcity/larp/releases/download/v1.2.3-amd.1/larp-v1.2.3-amd.1-windows-amd-UPDATE.zip"
+   }
+  ]
+ }
+]

@@ -1,0 +1,62 @@
+[
+ {
+  "tag_name": "v2026.12.04.01",
+  "name": "Darner v2026.12.04.01",
+  "body": "# Darner v2026.12.04.01\n\nPut `darner.exe` where the old one was, next to `game_scarlett_master.exe` in your own game dump's folder, and start it. Your settings and saves stay as they are. **This build translates many shaders differently, so the shader cache is rebuilt:** expect stutter at first, or use PRELOAD SHADERS in F1.\n\n**Feedback and known issues: discussion #499**\n\n## New\n\n- **F1 ASPECT RA",
+  "published_at": "2026-12-05T04:40:21Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "darner.exe",
+    "size": 21650432,
+    "digest": "sha256:21882f3e20f6462fb3d7ebfad295f9defde65593789289eb0adaaf88ff026669",
+    "browser_download_url": "https://github.com/tyr0nsur/Darner/releases/download/v2026.12.04.01/darner.exe"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2026.12.03.02",
+  "name": "Darner v2026.12.03.02",
+  "body": "# Darner v2026.12.03.02\n\nPut `darner.exe` where the old one was, next to `game_scarlett_master.exe` in your own game dump's folder, and start it. Your settings, saves and shader cache stay as they are. The first start of a new build compiles its shaders again, so expect stutter at first, or use PRELOAD SHADERS in F1.\n\n**Feedback and known issues: discussion #197**\n\n## Fixed\n\n- **AMD cards: crash i",
+  "published_at": "2026-12-04T04:31:38Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "darner.exe",
+    "size": 21150720,
+    "digest": "sha256:907ce3eacef1598ffe90f0634e7bae85832a5193a38dc83abc8b79356eaed973",
+    "browser_download_url": "https://github.com/tyr0nsur/Darner/releases/download/v2026.12.03.02/darner.exe"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2026.12.03.01",
+  "name": "Darner v2026.12.03.01",
+  "body": "# Darner v2026.12.03.01\n\nPut `darner.exe` where the old one was, next to `game_scarlett_master.exe` in your own game dump's folder, and start it. Your settings, saves and shader cache stay as they are. The first start of a new build compiles its shaders again, so expect stutter at first, or use PRELOAD SHADERS in F1.\n\n**Feedback and known issues: discussion #100**\n\n## Fixed\n\n- **Frame generation s",
+  "published_at": "2026-12-03T20:30:28Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "darner.exe",
+    "size": 20893696,
+    "digest": "sha256:e99924b159925d6c61676a056c018a64cca6b74a3d08da768a59607f31966332",
+    "browser_download_url": "https://github.com/tyr0nsur/Darner/releases/download/v2026.12.03.01/darner.exe"
+   }
+  ]
+ },
+ {
+  "tag_name": "v2026.12.02.03-test",
+  "name": "Darner v2026.12.02.03-test",
+  "body": "This pre-release mirrors the `v2026.12.02.03-test` build announced for testing on December 3, 2026. The executable labels itself `v2026.12.02.03-playtest`. The GitHub tag contains the release record. The build source revision remains unverified.\n\n## Fixes\n\n- Corrected buffer views that start at an offset, restoring neon signs and their glow.\n- Ordered texture uploads and heap refreshes with submis",
+  "published_at": "2026-12-03T19:26:12Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "darner.v2026.12.02.03-test.exe",
+    "size": 20221952,
+    "digest": "sha256:59ec4f75bcd2c1dd2988b60b935fb902dc4fbc608e2739e91c335b403ef76f9b",
+    "browser_download_url": "https://github.com/tyr0nsur/Darner/releases/download/v2026.12.02.03-test/darner.v2026.12.02.03-test.exe"
+   }
+  ]
+ }
+]

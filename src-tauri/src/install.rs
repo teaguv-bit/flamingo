@@ -1,0 +1,372 @@
+//! Instalar e atualizar uma build a partir do zip da release.
+
+use crate::builds::larp::LarpInstall;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Extrai o zip em `dest`. Se tudo estiver dentro de uma única pasta (ex.: `Larp/`), tira essa pasta.
+/// Recusa entradas que escapariam de `dest` (`../`).
+pub fn extract_zip(zip: &Path, dest: &Path) -> io::Result<()> {
+    let bad = |e: zip::result::ZipError| io::Error::new(io::ErrorKind::InvalidData, e.to_string());
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?).map_err(bad)?;
+
+    // Todos os caminhos, já conferidos (nada de "../" nem caminho absoluto).
+    let mut names = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(bad)?;
+        let path = entry.enclosed_name().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("caminho inseguro no zip: {}", entry.name()))
+        })?;
+        names.push((path, entry.is_dir()));
+    }
+
+    // Uma única pasta no topo (ex.: "Larp/")? Então ela é tirada.
+    let first = |p: &PathBuf| p.components().next().map(|c| c.as_os_str().to_owned());
+    let root = names.first().and_then(|(p, _)| first(p));
+    let strip = root.as_ref().is_some_and(|r| {
+        names.iter().all(|(p, is_dir)| first(p).as_ref() == Some(r) && (p.components().count() > 1 || *is_dir))
+    });
+
+    for (i, (path, is_dir)) in names.iter().enumerate() {
+        let rel: PathBuf = if strip { path.components().skip(1).collect() } else { path.clone() };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let out = dest.join(&rel);
+        if *is_dir {
+            std::fs::create_dir_all(&out)?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut entry = archive.by_index(i).map_err(bad)?;
+        let mut file = std::fs::File::create(&out)?;
+        io::copy(&mut entry, &mut file)?;
+    }
+    Ok(())
+}
+
+/// Gravado pelo Flamingo em toda build que ele instala (builds sem BUILD.txt, como o ReVictory).
+pub const TAG_FILE: &str = "FLAMINGO-TAG.txt";
+
+/// A tag: `FLAMINGO-TAG.txt`, senão a registrada em `BUILD.txt` (`... tag v2026.12.06-amd-4.5.1, commit ...`).
+pub fn installed_tag(root: &Path) -> Option<String> {
+    if let Ok(t) = std::fs::read_to_string(root.join(TAG_FILE)) {
+        let t = t.trim();
+        if !t.is_empty() {
+            return Some(t.to_owned());
+        }
+    }
+    let text = std::fs::read_to_string(root.join("BUILD.txt")).ok()?;
+    let after = text.split(" tag ").nth(1)?;
+    let tag = after.split([',', ' ', '\n', '\r']).next()?.trim();
+    (!tag.is_empty()).then(|| tag.to_owned())
+}
+
+/// Pasta final de uma build: `<builds_dir>/<id>-<versão>`.
+pub fn target_dir(builds_dir: &Path, id: &str, version: &str) -> PathBuf {
+    builds_dir.join(format!("{id}-{version}"))
+}
+
+/// Extrai em `<final>.tmp`, renomeia para a pasta final e grava a pasta do jogo.
+pub fn install_larp(zip: &Path, target: &Path, game_dir: Option<&Path>) -> io::Result<LarpInstall> {
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp)?;
+    }
+    if target.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} já existe", target.display())));
+    }
+    let staged = (|| {
+        extract_zip(zip, &tmp)?;
+        LarpInstall::detect(&tmp)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "o zip não tem uma build reconhecível"))?;
+        std::fs::rename(&tmp, target)
+    })();
+    if let Err(e) = staged {
+        let _ = std::fs::remove_dir_all(&tmp);
+        return Err(e);
+    }
+    let install = LarpInstall::detect(target)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "build não encontrada após instalar"))?;
+    if let Some(game) = game_dir {
+        install.set_game_dir(game)?;
+    }
+    Ok(install)
+}
+
+/// Instala a nova versão e traz da anterior `data\`, `cache\` e `bindings.ini` (saves, configurações
+/// e shaders). A pasta antiga fica no disco.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CacheMode {
+    /// Build instalada pelo Flamingo: o cache de shaders é movido.
+    Move,
+    /// Build que já existia no PC (adotada de outra pasta): nada sai de lá, tudo é copiado.
+    Copy,
+}
+
+pub fn update_larp(
+    old: &LarpInstall,
+    zip: &Path,
+    target: &Path,
+    game_dir: Option<&Path>,
+    cache: CacheMode,
+) -> io::Result<LarpInstall> {
+    let new = install_larp(zip, target, game_dir)?;
+    // Saves e configurações são COPIADOS: a pasta antiga nunca perde nada. Se a cópia falhar,
+    // a pasta nova é apagada e tudo fica como estava.
+    let essentials = (|| {
+        let data = old.root.join("data");
+        if data.is_dir() {
+            copy_dir(&data, &new.root.join("data"))?;
+        }
+        let bindings = old.root.join("bindings.ini");
+        if bindings.is_file() {
+            std::fs::copy(&bindings, new.root.join("bindings.ini"))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = essentials {
+        let _ = std::fs::remove_dir_all(target);
+        return Err(e);
+    }
+    // O cache de shaders só economiza tempo: se não der para trazer, o jogo refaz.
+    let from = old.root.join("cache");
+    if from.is_dir() {
+        let to = new.root.join("cache");
+        let moved = (|| {
+            if to.exists() {
+                std::fs::remove_dir_all(&to)?;
+            }
+            match cache {
+                CacheMode::Move => move_dir(&from, &to),
+                CacheMode::Copy => copy_dir(&from, &to),
+            }
+        })();
+        if let Err(e) = moved {
+            eprintln!("flamingo: cache de shaders não foi trazido ({e})");
+        }
+    }
+    Ok(new)
+}
+
+/// Builds de um exe só: põe o exe baixado em `<target>` (via `<target>.tmp`) com o FLAMINGO-TAG.txt.
+pub fn install_single_exe(downloaded: &Path, target: &Path, exe_name: &str, tag: &str) -> io::Result<()> {
+    if target.exists() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "versão já instalada"));
+    }
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if tmp.exists() {
+        std::fs::remove_dir_all(&tmp)?;
+    }
+    let staged = (|| {
+        std::fs::create_dir_all(&tmp)?;
+        let exe = tmp.join(exe_name);
+        if std::fs::rename(downloaded, &exe).is_err() {
+            std::fs::copy(downloaded, &exe)?;
+            std::fs::remove_file(downloaded)?;
+        }
+        std::fs::write(tmp.join(TAG_FILE), tag)?;
+        std::fs::rename(&tmp, target)
+    })();
+    if staged.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    staged
+}
+
+/// Move uma pasta; se o rename falhar (outro disco), copia tudo e só então apaga a origem.
+pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    copy_dir(from, to)?;
+    std::fs::remove_dir_all(from)
+}
+
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), dest)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn make_zip(path: &Path, entries: &[(&str, &str)]) {
+        let f = std::fs::File::create(path).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default();
+        for (name, body) in entries {
+            if name.ends_with('/') {
+                z.add_directory(*name, opts).unwrap();
+            } else {
+                z.start_file(*name, opts).unwrap();
+                z.write_all(body.as_bytes()).unwrap();
+            }
+        }
+        z.finish().unwrap();
+    }
+
+    const LARP_FILES: &[(&str, &str)] = &[
+        ("bin/larp.exe", "x"),
+        ("bin/launch.ps1", "x"),
+        ("BUILD.txt", "larp.exe built 2026-12-06 from github.com/iceboerg00/larp-amd, tag v2026.12.06-amd-4.5.1, commit f074d77 (x)\n"),
+        ("options.ini", "frame_rate = default\n"),
+    ];
+
+    #[test]
+    fn flat_and_rooted_zips_give_same_tree() {
+        let d = tempfile::tempdir().unwrap();
+        let flat = d.path().join("flat.zip");
+        make_zip(&flat, LARP_FILES);
+        let rooted = d.path().join("rooted.zip");
+        let with_root: Vec<(String, &str)> = LARP_FILES.iter().map(|(n, b)| (format!("Larp/{n}"), *b)).collect();
+        let refs: Vec<(&str, &str)> = with_root.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+        make_zip(&rooted, &refs);
+        for (zip, out) in [(&flat, "a"), (&rooted, "b")] {
+            extract_zip(zip, &d.path().join(out)).unwrap();
+            assert!(d.path().join(out).join("bin/launch.ps1").is_file(), "{out}");
+            assert!(d.path().join(out).join("BUILD.txt").is_file(), "{out}");
+        }
+    }
+
+    #[test]
+    fn refuses_path_escape() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("evil.zip");
+        make_zip(&z, &[("../evil.txt", "x"), ("ok.txt", "y")]);
+        assert!(extract_zip(&z, &d.path().join("out")).is_err());
+        assert!(!d.path().join("evil.txt").exists());
+    }
+
+    #[test]
+    fn reads_installed_tag() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("BUILD.txt"), LARP_FILES[2].1).unwrap();
+        assert_eq!(installed_tag(d.path()).as_deref(), Some("v2026.12.06-amd-4.5.1"));
+        assert_eq!(installed_tag(&d.path().join("nada")), None);
+    }
+
+    #[test]
+    fn install_creates_detected_larp_with_game_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("larp.zip");
+        make_zip(&z, LARP_FILES);
+        let target = target_dir(&d.path().join("builds"), "larp-amd", "4.5.1");
+        let game = d.path().join("game");
+        let l = install_larp(&z, &target, Some(&game)).unwrap();
+        assert_eq!(l.root, target);
+        assert_eq!(l.game_dir(), Some(game));
+        assert!(!d.path().join("builds/larp-amd-4.5.1.tmp").exists());
+    }
+
+    #[test]
+    fn broken_zip_leaves_no_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("broken.zip");
+        std::fs::write(&z, b"PK not really a zip").unwrap();
+        let target = target_dir(&d.path().join("builds"), "larp-amd", "9");
+        assert!(install_larp(&z, &target, None).is_err());
+        assert!(!target.exists());
+        assert!(!d.path().join("builds/larp-amd-9.tmp").exists());
+    }
+
+    #[test]
+    fn update_brings_saves_cache_and_bindings() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("larp.zip");
+        make_zip(&z, LARP_FILES);
+        let old = install_larp(&z, &d.path().join("old"), None).unwrap();
+        std::fs::create_dir_all(old.root.join("data/7952987A/saves")).unwrap();
+        std::fs::write(old.root.join("data/7952987A/saves/SARC0000"), "save").unwrap();
+        std::fs::create_dir_all(old.root.join("cache")).unwrap();
+        std::fs::write(old.root.join("cache/pipelines.bin"), "cache").unwrap();
+        std::fs::write(old.root.join("bindings.ini"), "keys").unwrap();
+        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Move).unwrap();
+        assert_eq!(std::fs::read_to_string(new.root.join("data/7952987A/saves/SARC0000")).unwrap(), "save");
+        assert_eq!(std::fs::read_to_string(new.root.join("cache/pipelines.bin")).unwrap(), "cache");
+        assert_eq!(std::fs::read_to_string(new.root.join("bindings.ini")).unwrap(), "keys");
+    }
+
+    #[test]
+    fn update_copies_saves_and_old_keeps_them() {
+        let d = tempfile::tempdir().unwrap();
+        let z = d.path().join("larp.zip");
+        make_zip(&z, LARP_FILES);
+        let old = install_larp(&z, &d.path().join("old"), None).unwrap();
+        std::fs::create_dir_all(old.root.join("data/7952987A/saves")).unwrap();
+        std::fs::write(old.root.join("data/7952987A/saves/S0"), "save").unwrap();
+        std::fs::create_dir_all(old.root.join("cache")).unwrap();
+        std::fs::write(old.root.join("cache/p.bin"), "c").unwrap();
+        let new = update_larp(&old, &z, &d.path().join("new"), None, CacheMode::Copy).unwrap();
+        assert_eq!(std::fs::read_to_string(new.root.join("data/7952987A/saves/S0")).unwrap(), "save");
+        assert_eq!(std::fs::read_to_string(new.root.join("cache/p.bin")).unwrap(), "c");
+        // A pasta antiga continua inteira (adotada de outra pasta).
+        assert!(old.root.join("data/7952987A/saves/S0").is_file());
+        assert!(old.root.join("cache/p.bin").is_file());
+    }
+
+    #[test]
+    fn failed_update_rolls_back_and_keeps_old_saves() {
+        let d = tempfile::tempdir().unwrap();
+        let good = d.path().join("good.zip");
+        make_zip(&good, LARP_FILES);
+        let old = install_larp(&good, &d.path().join("old"), None).unwrap();
+        std::fs::create_dir_all(old.root.join("data/7952987A/saves")).unwrap();
+        std::fs::write(old.root.join("data/7952987A/saves/S0"), "save").unwrap();
+        // Zip cuja build tem um ARQUIVO chamado "data": copiar os saves para lá falha.
+        let bad = d.path().join("bad.zip");
+        let mut entries = LARP_FILES.to_vec();
+        entries.push(("data", "not a folder"));
+        make_zip(&bad, &entries);
+        let target = d.path().join("new");
+        assert!(update_larp(&old, &bad, &target, None, CacheMode::Move).is_err());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_to_string(old.root.join("data/7952987A/saves/S0")).unwrap(), "save");
+    }
+
+    #[test]
+    fn single_exe_install_writes_tag() {
+        let d = tempfile::tempdir().unwrap();
+        let dl = d.path().join(".downloads/ReVictory-RDNA3.exe");
+        std::fs::create_dir_all(dl.parent().unwrap()).unwrap();
+        std::fs::write(&dl, "exe").unwrap();
+        let target = d.path().join("builds/revictory-3.6");
+        install_single_exe(&dl, &target, "ReVictory-RDNA3.exe", "v3.6").unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("ReVictory-RDNA3.exe")).unwrap(), "exe");
+        assert_eq!(installed_tag(&target).as_deref(), Some("v3.6"));
+        assert!(!dl.exists());
+        assert!(!d.path().join("builds/revictory-3.6.tmp").exists());
+        // de novo no mesmo lugar: recusa sem estragar
+        std::fs::write(&dl, "exe2").unwrap();
+        assert!(install_single_exe(&dl, &target, "ReVictory-RDNA3.exe", "v3.6").is_err());
+        assert_eq!(std::fs::read_to_string(target.join("ReVictory-RDNA3.exe")).unwrap(), "exe");
+    }
+
+    #[test]
+    fn move_dir_copies_nested_tree() {
+        let d = tempfile::tempdir().unwrap();
+        let from = d.path().join("a");
+        std::fs::create_dir_all(from.join("x/y")).unwrap();
+        std::fs::write(from.join("x/y/z.txt"), "1").unwrap();
+        move_dir(&from, &d.path().join("b")).unwrap();
+        assert_eq!(std::fs::read_to_string(d.path().join("b/x/y/z.txt")).unwrap(), "1");
+        assert!(!from.exists());
+    }
+}

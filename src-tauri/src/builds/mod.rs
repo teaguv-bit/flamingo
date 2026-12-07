@@ -1,0 +1,331 @@
+//! Adaptadores das builds. Cada build fala com o Flamingo só pelos arquivos e scripts que documenta.
+
+pub mod cnf;
+pub mod darner;
+pub mod larp;
+pub mod revictory;
+
+use crate::controller::Escolha;
+use crate::model::{Preset, UserSettings};
+use crate::session::SessionSummary;
+use larp::LarpInstall;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Que tipo de build é (vem do catálogo, pelo id).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Larp,
+    Cnf,
+    Revictory,
+    Darner,
+}
+
+impl Kind {
+    /// Os botões de jogar que esse tipo de build tem.
+    pub fn presets(self) -> &'static [Preset] {
+        match self {
+            Kind::Cnf => &[Preset::SeriesS, Preset::SeriesX],
+            _ => &[Preset::Padrao, Preset::SeriesS, Preset::SeriesX],
+        }
+    }
+    /// Aviso mostrado na tela da build.
+    pub fn aviso(self) -> Option<&'static str> {
+        match self {
+            Kind::Cnf => Some(cnf::AVISO),
+            _ => None,
+        }
+    }
+}
+
+/// Uma build instalada no disco.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Install {
+    Larp(LarpInstall),
+    /// CNF oficial AMD: mesmo formato do larp, regras próprias.
+    Cnf(LarpInstall),
+    Revictory(revictory::RevictoryInstall),
+    Darner(darner::DarnerInstall),
+}
+
+/// Como iniciar o jogo: programa, argumentos, variáveis e para onde vai a saída.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchSpec {
+    pub exe: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(String, OsString)>,
+    pub cwd: PathBuf,
+    /// `Some` = stdout e stderr vão para este arquivo; `None` = stderr lido para mostrar o erro.
+    pub log: Option<PathBuf>,
+}
+
+impl Install {
+    pub fn detect(kind: Kind, root: &Path) -> Option<Install> {
+        match kind {
+            Kind::Larp => LarpInstall::detect(root).map(Install::Larp),
+            Kind::Cnf => LarpInstall::detect(root).map(Install::Cnf),
+            Kind::Revictory => revictory::RevictoryInstall::detect(root).map(Install::Revictory),
+            Kind::Darner => darner::DarnerInstall::detect(root).map(Install::Darner),
+        }
+    }
+    /// Os botões de jogar que essa build tem.
+    pub fn presets(&self) -> &'static [Preset] {
+        self.kind().presets()
+    }
+    pub fn kind(&self) -> Kind {
+        match self {
+            Install::Larp(_) => Kind::Larp,
+            Install::Cnf(_) => Kind::Cnf,
+            Install::Revictory(_) => Kind::Revictory,
+            Install::Darner(_) => Kind::Darner,
+        }
+    }
+    pub fn root(&self) -> &Path {
+        match self {
+            Install::Larp(l) | Install::Cnf(l) => &l.root,
+            Install::Revictory(r) => &r.root,
+            Install::Darner(r) => &r.root,
+        }
+    }
+    pub fn version(&self) -> String {
+        match self {
+            Install::Larp(l) => l.version(),
+            Install::Cnf(l) => self.installed_tag().map(|t| crate::github::display_version(&t)).unwrap_or_else(|| l.version()),
+            Install::Revictory(r) => r.version(),
+            Install::Darner(r) => r.version(),
+        }
+    }
+    pub fn installed_tag(&self) -> Option<String> {
+        crate::install::installed_tag(self.root())
+    }
+    /// Builds que guardam a pasta do jogo num arquivo próprio (larp: game-dir.txt).
+    pub fn set_game_dir(&self, dir: &Path) -> io::Result<()> {
+        match self {
+            Install::Larp(l) | Install::Cnf(l) => l.set_game_dir(dir),
+            // O ReVictory recebe o exe do jogo na linha de comando.
+            Install::Revictory(_) | Install::Darner(_) => Ok(()),
+        }
+    }
+    pub fn last_session(&self) -> SessionSummary {
+        match self {
+            Install::Larp(l) | Install::Cnf(l) => crate::session::last_session(&l.root),
+            Install::Revictory(r) => std::fs::read(r.log_path())
+                .map(|b| crate::session::summarize(&String::from_utf8_lossy(&b)))
+                .unwrap_or_default(),
+            Install::Darner(r) => darner::newest_play_log(&r.logs_dir())
+                .and_then(|p| std::fs::read(p).ok())
+                .map(|b| crate::session::summarize(&String::from_utf8_lossy(&b)))
+                .unwrap_or_default(),
+        }
+    }
+    pub fn shaders_prontos(&self) -> bool {
+        let cache = match self {
+            Install::Larp(l) | Install::Cnf(l) => l.root.join("cache"),
+            Install::Revictory(r) => r.home.join("cache"),
+            Install::Darner(r) => r.home.join("cache"),
+        };
+        std::fs::read_dir(cache).map(|mut d| d.next().is_some()).unwrap_or(false)
+    }
+    pub fn saves_dir(&self) -> PathBuf {
+        let data = match self {
+            Install::Larp(l) | Install::Cnf(l) => l.root.join("data"),
+            Install::Revictory(r) => r.data_dir(),
+            Install::Darner(r) => r.home.join("data"),
+        };
+        data.join("7952987A").join("saves")
+    }
+    pub fn logs_dir(&self) -> PathBuf {
+        match self {
+            Install::Larp(l) | Install::Cnf(l) => l.root.join("logs"),
+            Install::Revictory(r) => r.home.join("logs"),
+            Install::Darner(r) => r.logs_dir(),
+        }
+    }
+    /// Grava o perfil escolhido e devolve como iniciar. `game` = pasta do jogo já validada.
+    pub fn prepare(&self, preset: Preset, s: &UserSettings, game: &Path, c: &Escolha) -> io::Result<LaunchSpec> {
+        match self {
+            Install::Larp(l) => {
+                l.apply(preset, s)?;
+                let (exe, args) = crate::launch::launch_command(&l.root, preset);
+                Ok(LaunchSpec {
+                    exe,
+                    args: args.into_iter().map(OsString::from).collect(),
+                    env: vec![],
+                    cwd: l.root.clone(),
+                    log: None,
+                })
+            }
+            Install::Cnf(l) => {
+                if preset == Preset::Padrao {
+                    return Err(io::Error::other(cnf::SO_CONSOLE));
+                }
+                let w = cnf::plan_writes(preset, s);
+                if !w.options.is_empty() {
+                    larp::write_with_backup(&l.options_path(), &w.options)?;
+                }
+                larp::write_with_backup(&l.settings_path(), &w.settings)?;
+                let (exe, args) = crate::launch::launch_command(&l.root, preset);
+                Ok(LaunchSpec {
+                    exe,
+                    args: args.into_iter().map(OsString::from).collect(),
+                    env: vec![],
+                    cwd: l.root.clone(),
+                    log: None,
+                })
+            }
+            Install::Darner(r) => Ok(LaunchSpec {
+                exe: r.root.join(darner::EXE),
+                args: darner::args(preset, s, game, c),
+                env: vec![],
+                cwd: r.root.clone(),
+                // A saída de console do darner.exe (o log de verdade ele mesmo grava em logs\).
+                log: Some(r.logs_dir().join("flamingo-saida.txt")),
+            }),
+            Install::Revictory(r) => {
+                // Mesmas chaves de settings.ini do larp (o ReVictory 3.x é baseado nele).
+                larp::write_with_backup(&r.settings_path(), &larp::plan_writes(preset, s).settings)?;
+                Ok(LaunchSpec {
+                    exe: r.root.join(revictory::EXE),
+                    args: revictory::args(preset, game),
+                    env: revictory::plan_env(preset, s, &r.data_dir(), c),
+                    cwd: r.root.clone(),
+                    log: Some(r.log_path()),
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_larp(dir: &Path) -> PathBuf {
+        let root = dir.join("larp-amd-4.5.1");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/larp.exe"), "x").unwrap();
+        std::fs::write(root.join("bin/launch.ps1"), "x").unwrap();
+        std::fs::write(root.join("BUILD.txt"), "built, tag v2026.12.06-amd-4.5.1, commit x\n").unwrap();
+        root
+    }
+
+    #[test]
+    fn detect_larp_by_kind() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fake_larp(d.path());
+        let i = Install::detect(Kind::Larp, &root).unwrap();
+        assert_eq!(i.root(), root.as_path());
+        assert_eq!(i.version(), "4.5.1");
+        assert_eq!(i.installed_tag().as_deref(), Some("v2026.12.06-amd-4.5.1"));
+        assert_eq!(i.logs_dir(), root.join("logs"));
+        assert!(!i.shaders_prontos());
+        assert!(Install::detect(Kind::Larp, d.path()).is_none());
+    }
+
+    #[test]
+    fn larp_prepare_is_the_old_launch() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fake_larp(d.path());
+        let i = Install::detect(Kind::Larp, &root).unwrap();
+        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), &d.path().join("game"), &Escolha::default()).unwrap();
+        let (exe, args) = crate::launch::launch_command(&root, Preset::Padrao);
+        assert_eq!(spec.exe, exe);
+        assert_eq!(spec.args, args.into_iter().map(OsString::from).collect::<Vec<_>>());
+        assert!(spec.env.is_empty());
+        assert_eq!(spec.cwd, root);
+        assert_eq!(spec.log, None);
+        let opts = std::fs::read_to_string(root.join("options.ini")).unwrap();
+        assert!(opts.contains("xess_fg = off"), "{opts}");
+    }
+
+    #[test]
+    fn revictory_prepare_creates_settings_and_logs_to_file() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("revictory-3.6");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(revictory::EXE), "x").unwrap();
+        let home = d.path().join("Local").join("revictory");
+        let i = Install::Revictory(revictory::RevictoryInstall::detect_with_home(&root, home.clone()).unwrap());
+        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        let ini = std::fs::read_to_string(home.join("data/7952987A/settings.ini")).unwrap();
+        assert!(ini.contains("resolution = 1664x936"), "{ini}");
+        assert!(ini.contains("frame_generation = 2x"), "{ini}");
+        assert_eq!(spec.exe, root.join(revictory::EXE));
+        assert_eq!(spec.cwd, root);
+        assert_eq!(spec.log, Some(home.join("logs").join("launcher-output.txt")));
+        assert_eq!(spec.args[1], OsString::from(r"C:\G\game_scarlett_master.exe"));
+        assert!(spec.env.iter().any(|(k, v)| k == "LARP_DATA_DIR" && *v == home.join("data").into_os_string()));
+        assert_eq!(i.logs_dir(), home.join("logs"));
+        assert_eq!(i.version(), "3.6");
+        i.set_game_dir(Path::new(r"C:\G")).unwrap(); // nada a gravar, sem erro
+    }
+
+    fn fake_cnf(dir: &Path) -> Install {
+        let root = dir.join("cnf-1.2.3-amd.2");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/larp.exe"), "x").unwrap();
+        std::fs::write(root.join("bin/launch.ps1"), "x").unwrap();
+        std::fs::write(root.join("FLAMINGO-TAG.txt"), "v1.2.3-amd.2").unwrap();
+        Install::detect(Kind::Cnf, &root).unwrap()
+    }
+
+    #[test]
+    fn cnf_refuses_padrao_and_leaves_options_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let i = fake_cnf(d.path());
+        std::fs::write(i.root().join("options.ini"), "frame_rate = 60\n").unwrap();
+        assert_eq!(i.version(), "1.2.3-amd.2");
+        let err = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new("g"), &Escolha::default()).unwrap_err();
+        assert_eq!(err.to_string(), cnf::SO_CONSOLE);
+        let spec = i.prepare(Preset::SeriesS, &UserSettings::nosso_melhor_larp(), Path::new("g"), &Escolha::default()).unwrap();
+        assert_eq!(spec.args.last(), Some(&OsString::from("-SeriesS")));
+        assert_eq!(std::fs::read_to_string(i.root().join("options.ini")).unwrap(), "frame_rate = 60\n");
+        assert!(!i.root().join("options.ini.flamingo-backup").exists());
+        assert_eq!(i.presets(), &[Preset::SeriesS, Preset::SeriesX]);
+    }
+
+    #[test]
+    fn darner_prepare_passes_everything_on_the_command_line() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("darner-2026.12.04.01");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(darner::EXE), "x").unwrap();
+        let home = d.path().join("darner-home");
+        let i = Install::Darner(darner::DarnerInstall::detect_with_home(&root, home.clone()).unwrap());
+        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        assert_eq!(spec.exe, root.join(darner::EXE));
+        assert_eq!(spec.args, darner::args(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()));
+        assert_eq!(spec.log, Some(home.join("logs").join("flamingo-saida.txt")));
+        assert!(!home.join("darner-settings.txt").exists());
+        assert_eq!(i.logs_dir(), home.join("logs"));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        std::fs::write(home.join("logs/darner-play-20261205-1.log"), "T  INFO darner_gpu::host: 40.0 fps, 25 ms/frame (x), 2000 draws/frame
+").unwrap();
+        assert_eq!(i.last_session().fps_real, Some(40.0));
+        assert_eq!(i.kind(), Kind::Darner);
+    }
+
+    #[test]
+    fn saves_dir_per_build() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fake_larp(d.path());
+        assert_eq!(Install::detect(Kind::Larp, &root).unwrap().saves_dir(), root.join("data/7952987A/saves"));
+        let r = d.path().join("rev");
+        std::fs::create_dir_all(&r).unwrap();
+        std::fs::write(r.join(revictory::EXE), "x").unwrap();
+        let rev = Install::Revictory(revictory::RevictoryInstall::detect_with_home(&r, d.path().join("rh")).unwrap());
+        assert_eq!(rev.saves_dir(), d.path().join("rh/data/7952987A/saves"));
+        std::fs::write(r.join(darner::EXE), "x").unwrap();
+        let dar = Install::Darner(darner::DarnerInstall::detect_with_home(&r, d.path().join("dh")).unwrap());
+        assert_eq!(dar.saves_dir(), d.path().join("dh/data/7952987A/saves"));
+    }
+
+    #[test]
+    fn larp_set_game_dir_writes_file() {
+        let d = tempfile::tempdir().unwrap();
+        let root = fake_larp(d.path());
+        Install::detect(Kind::Larp, &root).unwrap().set_game_dir(Path::new(r"C:\G")).unwrap();
+        assert_eq!(LarpInstall::detect(&root).unwrap().game_dir(), Some(PathBuf::from(r"C:\G")));
+    }
+}

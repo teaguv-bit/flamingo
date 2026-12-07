@@ -1,0 +1,12 @@
+.superpowers/
+target/
+node_modules/
+dist/
+src-tauri/gen/
+/Flamingo.exe
+# Só neste PC (nunca no repositório público)
+/docs/
+*.bak
+*.exe
+*.exe.sig
+*.exe.old

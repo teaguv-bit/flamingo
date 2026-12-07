@@ -1,0 +1,53 @@
+[
+ {
+  "tag_name": "v3.6",
+  "name": "ReVictory for RX 7000 — v3.6 (one-click setup)",
+  "body": "## ReVictory for Radeon RX 7000: v3.6 (by VGLALALA)\r\n\r\nOne-click setup, automatic updates, and the fix for the frozen picture / invisible pause menu.\r\n\r\n### Downloads\r\n- **`ReVictory-RDNA3-Setup.zip`**: the one-click pack. Unzip it, double-click `ReVictory-RDNA3.exe`, and the setup wizard (English / 中文) checks your PC, finds your game and installs. `ReVictory-RDNA3 Guide.html` inside is the full guide, from drivers to troubleshooting.\r\n- **`ReVictory-RDNA3.exe`**: the program alone, for updating an existing install.\r\n\r\n### New\r\n- **Setup wizard** (English / 中文): checks Windows, graphics card, ",
+  "published_at": "2026-12-07T01:01:52Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "ReVictory-RDNA3-Setup.zip",
+    "size": 133316221,
+    "digest": "sha256:5cf8f76fb3e776020a4536b5019d931c90e05e6e75ee8d85005ed82aec31615a",
+    "browser_download_url": "https://github.com/VGLALALA/ReVictory-RDNA3/releases/download/v3.6/ReVictory-RDNA3-Setup.zip"
+   },
+   {
+    "name": "ReVictory-RDNA3.exe",
+    "size": 146533376,
+    "digest": "sha256:195a6ca7eb4488cb99c6c9b95cc68be3140c9f68210e10e8db9a67c15c7729ed",
+    "browser_download_url": "https://github.com/VGLALALA/ReVictory-RDNA3/releases/download/v3.6/ReVictory-RDNA3.exe"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.5",
+  "name": "ReVictory for RX 7000 — v3.5",
+  "body": "## ReVictory for Radeon RX 7000: v3.5 (by VGLALALA)\n\nA bug-fix release: **43 fixes** from a full code scan and its reviews, plus Xbox save import. Performance is the same as v3.2.\n\n### Things you'll notice\n- **F10 no longer turns on fly mode.** F10 is larp's settings menu key, so opening the menu also started flying. Fly is now only in the F1 Cheats tab.\n- **The frame cap may change to 60 once.** Older launchers saved the old \"Uncapped\" as 240, which judders and crackles with frame generation. Pick 240 again if you want it.\n- **FSR 3.1 is the bundled 3.1.6 again.** A `fidelityfx` folder in the",
+  "published_at": "2026-12-06T22:57:15Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "ReVictory-RDNA3.exe",
+    "size": 146350592,
+    "digest": "sha256:8c3ea0ce5a5f6940e28ced03395087a2b19dcf90eb6424eb061bd03d39f820d8",
+    "browser_download_url": "https://github.com/VGLALALA/ReVictory-RDNA3/releases/download/v3.5/ReVictory-RDNA3.exe"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.2",
+  "name": "ReVictory for RX 7000 — v3.2",
+  "body": "## ReVictory for Radeon RX 7000: v3.2 (by VGLALALA)\n\n### +6.5% average fps\nThe graphics card no longer receives command lists that hold nothing for it to run, about 190 a frame. Each one cost the card about 6 µs to start and end, which added up to most of the GPU's idle time per frame.\n\nSame exe, change off and on, 3 runs each (RX 7900 XTX, Ryzen 7 9800X3D, run route, Series X, 60 fps cap, ray tracing on):\n\n| | Avg fps | 1% low | Median frame | p99 frame |\n|---|---:|---:|---:|---:|\n| Off | 41.71 | 31.60 | 23.97 ms | 28.30 ms |\n| **On (v3.2)** | **44.40** | **32.87** | **22.53 ms** | **26.07 ms",
+  "published_at": "2026-12-06T20:09:02Z",
+  "prerelease": false,
+  "assets": [
+   {
+    "name": "ReVictory-RDNA3.exe",
+    "size": 146209792,
+    "digest": "sha256:9fc9e445b0553ec3462c0becddda6f625ec769f46f05735828bdc94c45dabfab",
+    "browser_download_url": "https://github.com/VGLALALA/ReVictory-RDNA3/releases/download/v3.2/ReVictory-RDNA3.exe"
+   }
+  ]
+ }
+]

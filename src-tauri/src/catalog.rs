@@ -1,0 +1,94 @@
+//! As builds que o Flamingo sabe instalar: de onde vêm e qual arquivo da release baixar.
+
+use crate::github::{Asset, Release};
+
+pub struct BuildSource {
+    pub id: &'static str,
+    pub nome: &'static str,
+    pub repo: &'static str,
+    /// Aceita releases marcadas como pré-lançamento (o CNF AMD só sai assim).
+    pub prerelease: bool,
+    pub asset: fn(&str) -> bool,
+    pub kind: crate::builds::Kind,
+}
+
+pub const LARP_AMD: BuildSource = BuildSource {
+    id: "larp-amd",
+    nome: "larp-amd",
+    repo: "iceboerg00/larp-amd",
+    prerelease: false,
+    asset: |n| n.starts_with("larp-amd-fix-") && n.ends_with(".zip"),
+    kind: crate::builds::Kind::Larp,
+};
+
+pub const REVICTORY: BuildSource = BuildSource {
+    id: "revictory",
+    nome: "ReVictory",
+    repo: "VGLALALA/ReVictory-RDNA3",
+    prerelease: false,
+    // Só o programa; o Setup.zip traz um assistente.
+    asset: |n| n == crate::builds::revictory::EXE,
+    kind: crate::builds::Kind::Revictory,
+};
+
+pub const CNF: BuildSource = BuildSource {
+    id: "cnf",
+    nome: "CNF",
+    // O repositório antigo (gamingwithhomie/larp) redireciona para cá.
+    repo: "larpcity/larp",
+    prerelease: true,
+    asset: |n| n.ends_with("-windows-amd-FULL.zip"),
+    kind: crate::builds::Kind::Cnf,
+};
+
+pub const DARNER: BuildSource = BuildSource {
+    id: "darner",
+    nome: "Darner",
+    repo: "tyr0nsur/Darner",
+    prerelease: false,
+    // Só o darner.exe (as versões de teste vêm com outro nome).
+    asset: |n| n == crate::builds::darner::EXE,
+    kind: crate::builds::Kind::Darner,
+};
+
+pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &DARNER];
+
+pub fn by_id(id: &str) -> Option<&'static BuildSource> {
+    ALL.iter().copied().find(|b| b.id == id)
+}
+
+/// A release mais nova (a API já lista da mais nova para a mais antiga) com o arquivo da build.
+pub fn latest(releases: &[Release], src: &BuildSource) -> Option<(Release, Asset)> {
+    releases.iter().filter(|r| src.prerelease || !r.prerelease).find_map(|r| {
+        r.assets.iter().find(|a| (src.asset)(&a.name)).map(|a| (r.clone(), a.clone()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::parse_releases;
+
+    #[test]
+    fn larp_latest_is_451_zip() {
+        let r = parse_releases(include_str!("../tests/fixtures/releases-larp-amd.json")).unwrap();
+        let (rel, asset) = latest(&r, &LARP_AMD).unwrap();
+        assert_eq!(rel.tag, "v2026.12.06-amd-4.5.1");
+        assert_eq!(asset.name, "larp-amd-fix-4.5.1.zip");
+    }
+
+    #[test]
+    fn skips_prerelease_when_not_wanted() {
+        let json = r#"[
+          {"tag_name":"v9-amd-9.9","prerelease":true,"assets":[{"name":"larp-amd-fix-9.9.zip","size":1,"digest":"sha256:aa","browser_download_url":"https://x"}]},
+          {"tag_name":"v8-amd-8.8","prerelease":false,"assets":[{"name":"larp-amd-fix-8.8.zip","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
+        let r = parse_releases(json).unwrap();
+        assert_eq!(latest(&r, &LARP_AMD).unwrap().0.tag, "v8-amd-8.8");
+    }
+
+    #[test]
+    fn none_without_matching_asset() {
+        let json = r#"[{"tag_name":"v1","assets":[{"name":"other.zip","size":1,"browser_download_url":"https://x"}]}]"#;
+        assert!(latest(&parse_releases(json).unwrap(), &LARP_AMD).is_none());
+    }
+}
