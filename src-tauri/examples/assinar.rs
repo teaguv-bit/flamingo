@@ -5,6 +5,7 @@
 //!   cargo run --example assinar -- proteger <chave-privada.bin> <chave.cifrada>  (pede a senha 2x)
 //!   cargo run --example assinar -- publica  <chave.cifrada>                      (mostra a chave pública)
 //!   cargo run --example assinar -- assinar  <chave.cifrada> <Flamingo.exe>       (grava Flamingo.exe.sig)
+//!   cargo run --example assinar -- assinar-lista <chave.cifrada> <estaveis.json> (grava estaveis.json.sig)
 use ed25519_dalek::{Signer, SigningKey};
 
 const MAGICO: &[u8; 6] = b"FLKEY1";
@@ -84,7 +85,15 @@ fn main() {
             std::fs::write(format!("{}.sig", args[2]), &sig).expect("gravar .sig");
             println!("versão {versao} assinada: {}.sig", args[2]);
         }
-        _ => eprintln!("uso: assinar proteger|publica|assinar ..."),
+        Some("assinar-lista") => {
+            let chave = abrir(&args[1]);
+            let json = std::fs::read(&args[2]).expect("estaveis.json");
+            let lista: flamingo_lib::estaveis::Lista = serde_json::from_slice(&json).expect("estaveis.json inválido");
+            let sig = hex::encode(chave.sign(&flamingo_lib::estaveis::mensagem(&json)).to_bytes());
+            std::fs::write(format!("{}.sig", args[2]), &sig).expect("gravar .sig");
+            println!("lista série {} assinada: {}.sig", lista.serie, args[2]);
+        }
+        _ => eprintln!("uso: assinar proteger|publica|assinar|assinar-lista ..."),
     }
 }
 

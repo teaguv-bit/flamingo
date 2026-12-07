@@ -153,6 +153,17 @@ mod tests {
         assert_eq!(crate::config::Config::load(d.path()).serie_estaveis, 2);
     }
 
+    /// Antes de publicar: `FLAMINGO_LISTA=<estaveis.json> cargo test real_list_signature -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_list_signature() {
+        let json = std::path::PathBuf::from(std::env::var_os("FLAMINGO_LISTA").expect("FLAMINGO_LISTA"));
+        let bytes = std::fs::read(&json).unwrap();
+        let sig = std::fs::read_to_string(format!("{}.sig", json.display())).unwrap();
+        let lista = verificar(&bytes, &sig, &crate::selfupdate::CHAVE).expect("assinatura da lista não confere");
+        println!("lista série {} ok", lista.serie);
+    }
+
     #[test]
     fn carregar_ignora_lista_invalida() {
         let d = tempfile::tempdir().unwrap();
