@@ -7,7 +7,8 @@ use crate::catalog;
 use crate::download::DownloadError;
 use crate::github::{self, Release};
 use crate::install;
-use crate::config::{BuildEntry, Config};
+use crate::config::{BuildEntry, Canal, Config};
+use crate::estaveis::{Estavel, Lista};
 use crate::model::{Preset, UserSettings};
 use crate::session::SessionSummary;
 use crate::system::SystemInfo;
@@ -59,6 +60,13 @@ pub struct BuildCard {
     pub shaders_prontos: bool,
     pub settings: UserSettings,
     pub ultima_sessao: SessionSummary,
+    pub canal: Canal,
+    /// Versão estável da lista assinada (None: a build ainda não tem estável).
+    pub estavel: Option<String>,
+    /// Última versão publicada pelo autor.
+    pub mais_nova: Option<String>,
+    /// A versão alvo é mais velha que a instalada ("Trocar para", não "Atualizar").
+    pub voltar: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +99,10 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 shaders_prontos: install.as_ref().is_some_and(Install::shaders_prontos),
                 settings: entry.settings,
                 ultima_sessao: install.as_ref().map(Install::last_session).unwrap_or_default(),
+                canal: entry.canal,
+                estavel: up.and_then(|u| u.estavel.clone()),
+                mais_nova: up.and_then(|u| u.mais_nova.clone()),
+                voltar: up.is_some_and(|u| u.tem_novidade && u.voltar),
             }
         })
         .collect::<Vec<_>>();
@@ -113,6 +125,10 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 shaders_prontos: false,
                 settings: UserSettings::nosso_melhor_larp(),
                 ultima_sessao: SessionSummary::default(),
+                canal: Canal::default(),
+                estavel: up.and_then(|u| u.estavel.clone()),
+                mais_nova: up.and_then(|u| u.mais_nova.clone()),
+                voltar: false,
             });
         }
     }
@@ -203,29 +219,112 @@ pub struct UpdateInfo {
     pub titulo: String,
     pub resumo: String,
     pub tamanho_mb: u64,
+    pub canal: Canal,
+    pub estavel: Option<String>,
+    pub mais_nova: Option<String>,
+    /// A versão alvo é mais velha que a instalada.
+    pub voltar: bool,
+}
+
+/// A versão que a build deve ter, conforme o canal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alvo {
+    pub tag: String,
+    pub versao: String,
+    pub url: String,
+    pub sha256: String,
+    pub tamanho: u64,
+    pub recompila: bool,
+    pub asset: String,
+    pub titulo: String,
+    pub resumo: String,
+    /// Veio da lista de estáveis.
+    pub estavel: bool,
+}
+
+/// Estável com entrada na lista: a da lista (repo sempre do catálogo). Senão: a mais nova do GitHub.
+pub fn alvo(canal: Canal, id: &str, lista: Option<&Lista>, releases: &[Release]) -> Option<Alvo> {
+    let src = catalog::by_id(id)?;
+    let estavel: Option<&Estavel> = lista.and_then(|l| l.builds.get(id)).filter(|_| canal == Canal::Estavel);
+    if let Some(e) = estavel {
+        let rel = releases.iter().find(|r| r.tag == e.tag);
+        return Some(Alvo {
+            tag: e.tag.clone(),
+            versao: github::display_version(&e.tag),
+            url: format!("https://github.com/{}/releases/download/{}/{}", src.repo, e.tag, e.asset),
+            sha256: e.sha256.clone(),
+            tamanho: e.tamanho,
+            recompila: e.recompila,
+            asset: e.asset.clone(),
+            titulo: "Versão estável".into(),
+            resumo: rel.map(|r| r.resumo.clone()).unwrap_or_default(),
+            estavel: true,
+        });
+    }
+    let (rel, asset) = catalog::latest(releases, src)?;
+    Some(Alvo {
+        versao: github::display_version(&rel.tag),
+        url: asset.url.clone(),
+        sha256: asset.sha256.clone().unwrap_or_default(),
+        tamanho: asset.size,
+        recompila: rel.recompila,
+        asset: asset.name.clone(),
+        titulo: rel.titulo.clone(),
+        resumo: rel.resumo.clone(),
+        tag: rel.tag,
+        estavel: false,
+    })
+}
+
+/// Muda o canal de uma build instalada (a troca de versão vem depois, pelo install_build).
+pub fn set_canal(config_dir: &Path, id: &str, canal: Canal, running: &dyn Fn() -> bool) -> Result<(), String> {
+    if running() {
+        return Err("Feche o jogo antes de trocar de versão.".into());
+    }
+    let _lock = config_lock();
+    let mut cfg = Config::load(config_dir);
+    let e = cfg.builds.get_mut(id).ok_or("Instale a build primeiro.")?;
+    e.canal = canal;
+    cfg.save(config_dir).map_err(|e| e.to_string())
 }
 
 pub type Fetch<'a> = &'a dyn Fn(&str) -> Result<Vec<Release>, String>;
 pub type Download<'a> = &'a dyn Fn(&str, &Path, &str, u64, &mut dyn FnMut(u64, u64)) -> Result<(), DownloadError>;
 
 /// Consulta o GitHub uma vez por build do catálogo. Sem rede: lista vazia (nada de erro na tela).
-pub fn check_updates(config_dir: &Path, fetch: Fetch) -> Vec<UpdateInfo> {
+pub fn check_updates(config_dir: &Path, fetch: Fetch, lista: Option<&Lista>) -> Vec<UpdateInfo> {
     let cfg = Config::load(config_dir);
     let mut out = Vec::new();
     for src in catalog::ALL {
-        let Ok(releases) = fetch(src.repo) else { continue };
-        let Some((rel, asset)) = catalog::latest(&releases, src) else { continue };
+        // Sem rede a estável ainda é conhecida (lista guardada); a mais nova não.
+        let releases = fetch(src.repo).unwrap_or_default();
+        let canal = cfg.builds.get(src.id).map(|e| e.canal).unwrap_or_default();
+        let Some(a) = alvo(canal, src.id, lista, &releases) else { continue };
         let instalada = cfg.builds.get(src.id).and_then(|e| install::installed_tag(&e.path));
+        let pos = |t: &str| releases.iter().position(|r| r.tag == t);
+        let tem_novidade = if a.estavel {
+            instalada.as_deref().is_some_and(|i| i != a.tag)
+        } else {
+            is_newer(&releases, &a.tag, instalada.as_deref())
+        };
+        let voltar = match (instalada.as_deref().and_then(pos), pos(&a.tag)) {
+            (Some(i), Some(l)) => l > i,
+            _ => false,
+        };
         out.push(UpdateInfo {
             id: src.id.into(),
             nome: src.nome.into(),
-            tem_novidade: is_newer(&releases, &rel.tag, instalada.as_deref()),
+            tem_novidade,
             instalada,
-            nova: github::display_version(&rel.tag),
-            nova_tag: rel.tag.clone(),
-            titulo: rel.titulo.clone(),
-            resumo: rel.resumo.clone(),
-            tamanho_mb: asset.size / (1024 * 1024),
+            nova: a.versao.clone(),
+            nova_tag: a.tag.clone(),
+            titulo: a.titulo.clone(),
+            resumo: a.resumo.clone(),
+            tamanho_mb: a.tamanho / (1024 * 1024),
+            canal,
+            estavel: lista.and_then(|l| l.builds.get(src.id)).map(|e| github::display_version(&e.tag)),
+            mais_nova: catalog::latest(&releases, src).map(|(r, _)| github::display_version(&r.tag)),
+            voltar,
         });
     }
     out
@@ -350,8 +449,9 @@ pub enum Fase {
     Pronto,
 }
 
-/// Instala (ou atualiza, se já houver uma instalação) a versão mais nova da build `id`.
-/// Devolve a versão instalada ("4.5.1").
+/// Deixa a build `id` na versão alvo do seu canal: troca de pasta se essa versão já está no PC
+/// (saves vão junto, com backup), senão baixa e instala. Devolve a versão ("4.5.1").
+#[allow(clippy::too_many_arguments)]
 pub fn install_build(
     config_dir: &Path,
     id: &str,
@@ -359,31 +459,67 @@ pub fn install_build(
     download: Download,
     running: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Fase, u64, u64),
+    lista: Option<&Lista>,
+    backups: &Path,
+    now: u64,
 ) -> Result<String, String> {
     let src = catalog::by_id(id).ok_or_else(|| format!("Build desconhecida: {id}"))?;
-    let releases = fetch(src.repo).map_err(|_| "Sem conexão com o GitHub agora. Tente de novo mais tarde.".to_string())?;
-    let (rel, asset) = catalog::latest(&releases, src).ok_or("Nenhuma versão disponível para baixar agora.")?;
-    let sha = asset
-        .sha256
-        .clone()
-        .ok_or("Não foi possível conferir o download: essa versão não publica a verificação. Tente outra mais tarde.")?;
-    let version = github::display_version(&rel.tag);
-
+    let fetched = fetch(src.repo);
     let cfg = Config::load(config_dir);
+    let canal = cfg.builds.get(id).map(|e| e.canal).unwrap_or_default();
+    let a = alvo(canal, id, lista, fetched.as_deref().unwrap_or(&[])).ok_or_else(|| {
+        if fetched.is_err() { "Sem conexão com o GitHub agora. Tente de novo mais tarde." } else { "Nenhuma versão disponível para baixar agora." }
+            .to_string()
+    })?;
+    let version = a.versao.clone();
     let builds_dir = cfg.builds_dir();
     let target = install::target_dir(&builds_dir, id, &version);
-    if target.exists() {
-        if cfg.builds.get(id).is_some_and(|e| e.path == target) {
-            return Err(format!("A versão {version} já está instalada."));
+    let ativa = cfg.builds.get(id).map(|e| e.path.clone());
+    if ativa.as_deref().and_then(install::installed_tag).as_deref() == Some(a.tag.as_str()) {
+        return Err(format!("A versão {version} já está instalada."));
+    }
+
+    // Essa versão já está no PC (registrada, ou na pasta padrão): só troca.
+    let ja_tem = cfg
+        .builds
+        .get(id)
+        .and_then(|e| e.versoes.get(&a.tag).cloned())
+        .into_iter()
+        .chain(std::iter::once(target.clone()))
+        .find(|p| detect(id, p).is_some() && install::installed_tag(p).as_deref() == Some(a.tag.as_str()));
+    if let Some(pasta) = ja_tem {
+        if running() {
+            return Err("O jogo já está aberto. Feche o jogo e clique de novo.".into());
         }
+        progress(Fase::Instalando, 0, 0);
+        if let (Kind::Larp | Kind::Cnf, Some(de)) = (src.kind, ativa.as_deref().filter(|p| p.is_dir())) {
+            install::trocar_dados(de, &pasta, backups, id, now).map_err(|e| {
+                eprintln!("flamingo: troca de versão falhou: {e}");
+                install_error_text(&e)
+            })?;
+        }
+        let _lock = config_lock();
+        let mut cfg = Config::load(config_dir);
+        let settings = cfg.builds.get(id).map(|e| e.settings).unwrap_or_else(UserSettings::nosso_melhor_larp);
+        ativar(&mut cfg, id, pasta, settings);
+        cfg.selected.get_or_insert_with(|| id.into());
+        cfg.save(config_dir).map_err(|e| e.to_string())?;
+        progress(Fase::Pronto, 0, 0);
+        return Ok(version);
+    }
+
+    if a.sha256.is_empty() {
+        return Err("Não foi possível conferir o download: essa versão não publica a verificação. Tente outra mais tarde.".into());
+    }
+    if target.exists() {
         // Sobra de uma instalação interrompida: os saves nunca saem da pasta antiga, então pode ir.
         std::fs::remove_dir_all(&target).map_err(|e| {
             eprintln!("flamingo: não consegui limpar {}: {e}", target.display());
             install_error_text(&e)
         })?;
     }
-    let file = builds_dir.join(".downloads").join(&asset.name);
-    download(&asset.url, &file, &sha, asset.size, &mut |feito, total| progress(Fase::Baixando, feito, total))
+    let file = builds_dir.join(".downloads").join(&a.asset);
+    download(&a.url, &file, &a.sha256, a.tamanho, &mut |feito, total| progress(Fase::Baixando, feito, total))
         .map_err(|e| e.to_string())?;
 
     if running() {
@@ -399,7 +535,7 @@ pub fn install_build(
                 Some(old) => {
                     // Copiado, nunca movido: a versão anterior continua pronta para voltar.
                     let mode = install::CacheMode::Copy;
-                    install::update_larp(old, &file, &target, game, mode, rel.recompila, &mut |feito, total| {
+                    install::update_larp(old, &file, &target, game, mode, a.recompila, &mut |feito, total| {
                         progress(Fase::Copiando, feito, total)
                     })
                 }
@@ -409,11 +545,11 @@ pub fn install_build(
         }
         // Os dados do ReVictory ficam no %LOCALAPPDATA%\revictory: nada a trazer da versão anterior.
         Kind::Revictory => {
-            install::install_single_exe(&file, &target, crate::builds::revictory::EXE, &rel.tag).map(|_| target.clone())
+            install::install_single_exe(&file, &target, crate::builds::revictory::EXE, &a.tag).map(|_| target.clone())
         }
         // Dados do Darner em %LOCALAPPDATA%\darner: também nada a trazer.
         Kind::Darner => {
-            install::install_single_exe(&file, &target, crate::builds::darner::EXE, &rel.tag).map(|_| target.clone())
+            install::install_single_exe(&file, &target, crate::builds::darner::EXE, &a.tag).map(|_| target.clone())
         }
     };
     let _ = std::fs::remove_file(&file);
@@ -422,7 +558,7 @@ pub fn install_build(
         install_error_text(&e)
     })?;
     // A versão instalada fica registrada para toda build (nem todas têm BUILD.txt).
-    if let Err(e) = std::fs::write(new_root.join(install::TAG_FILE), &rel.tag) {
+    if let Err(e) = std::fs::write(new_root.join(install::TAG_FILE), &a.tag) {
         eprintln!("flamingo: não consegui gravar {}: {e}", install::TAG_FILE);
     }
 
@@ -603,13 +739,13 @@ mod tests {
     #[test]
     fn offline_check_is_empty() {
         let d = tempfile::tempdir().unwrap();
-        assert!(check_updates(d.path(), &fetch_offline).is_empty());
+        assert!(check_updates(d.path(), &fetch_offline, None).is_empty());
     }
 
     #[test]
     fn not_installed_catalog_build_shows_install_card() {
         let d = tempfile::tempdir().unwrap();
-        let ups = check_updates(d.path(), &fetch_ok);
+        let ups = check_updates(d.path(), &fetch_ok, None);
         let st = build_state(d.path(), sys(), &ups);
         let card = st.builds.iter().find(|b| b.id == LARP_ID).unwrap();
         assert!(!card.instalada);
@@ -624,14 +760,14 @@ mod tests {
         let l = fake_larp(d.path(), None);
         std::fs::write(l.root.join("BUILD.txt"), "built, tag v2026.12.06-amd-4.5, commit x\n").unwrap();
         adopt_existing(&cfg, std::slice::from_ref(&l));
-        let ups = check_updates(&cfg, &fetch_ok);
+        let ups = check_updates(&cfg, &fetch_ok, None);
         assert!(ups[0].tem_novidade);
         assert_eq!(ups[0].nova, "4.5.1");
         let card = build_state(&cfg, sys(), &ups).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
         assert_eq!(card.nova_versao.as_deref(), Some("4.5.1"));
         assert!(card.novidades.is_some());
         std::fs::write(l.root.join("BUILD.txt"), "built, tag v2026.12.06-amd-4.5.1, commit x\n").unwrap();
-        assert!(!check_updates(&cfg, &fetch_ok)[0].tem_novidade);
+        assert!(!check_updates(&cfg, &fetch_ok, None)[0].tem_novidade);
     }
 
     #[test]
@@ -640,7 +776,7 @@ mod tests {
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
         let mut fases = Vec::new();
-        let v = install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |f, _, _| fases.push(f)).unwrap();
+        let v = install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |f, _, _| fases.push(f), None, &cfg.join("bk"), 0).unwrap();
         assert_eq!(v, "4.5.1");
         assert_eq!(fases.last(), Some(&Fase::Pronto));
         let c = Config::load(&cfg);
@@ -664,7 +800,7 @@ mod tests {
         let mut s = UserSettings::nosso_melhor_larp();
         s.graficos = Level5::Alto;
         save_settings(&cfg, LARP_ID, s).unwrap();
-        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}).unwrap();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         let e = &Config::load(&cfg).builds[LARP_ID];
         assert_eq!(e.settings.graficos, Level5::Alto);
         assert_eq!(std::fs::read_to_string(e.path.join("data/7952987A/saves/S0")).unwrap(), "save");
@@ -678,7 +814,7 @@ mod tests {
         let no_digest = |_: &str| {
             github::parse_releases(r#"[{"tag_name":"v1-amd-1.0","assets":[{"name":"larp-amd-fix-1.0.zip","size":5,"browser_download_url":"https://x"}]}]"#)
         };
-        let err = install_build(&cfg, LARP_ID, &no_digest, &fake_download, &|| false, &mut |_, _, _| {}).unwrap_err();
+        let err = install_build(&cfg, LARP_ID, &no_digest, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap_err();
         assert!(err.contains("conferir"), "{err}");
         assert!(Config::load(&cfg).builds.is_empty());
     }
@@ -688,7 +824,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
-        let err = install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| true, &mut |_, _, _| {}).unwrap_err();
+        let err = install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| true, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap_err();
         assert_eq!(err, "O jogo já está aberto. Feche o jogo e clique de novo.");
         assert!(Config::load(&cfg).builds.is_empty());
         assert!(!d.path().join("builds/larp-amd-4.5.1").exists());
@@ -700,7 +836,7 @@ mod tests {
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
         std::fs::create_dir_all(d.path().join("builds/larp-amd-4.5.1/bin")).unwrap();
-        assert_eq!(install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}).unwrap(), "4.5.1");
+        assert_eq!(install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap(), "4.5.1");
         assert!(LarpInstall::detect(&d.path().join("builds/larp-amd-4.5.1")).is_some());
     }
 
@@ -716,7 +852,7 @@ mod tests {
         adopt_existing(&cfg, std::slice::from_ref(&old));
         with_builds_dir(&cfg, &d.path().join("builds"));
         let mut fases = Vec::new();
-        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |f, _, _| fases.push(f)).unwrap();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |f, _, _| fases.push(f), None, &cfg.join("bk"), 0).unwrap();
         assert!(fases.contains(&Fase::Copiando));
         assert!(old.root.join("cache/p.bin").is_file());
         assert!(old.root.join("data/7952987A/saves/S0").is_file());
@@ -733,7 +869,7 @@ mod tests {
         std::fs::write(old.root.join("cache/p.bin"), "c").unwrap();
         adopt_existing(&cfg, std::slice::from_ref(&old));
         with_builds_dir(&cfg, &d.path().join("builds"));
-        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}).unwrap();
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         // A versão antiga continua pronta para voltar (cache copiado, não movido).
         assert!(old.root.join("cache/p.bin").is_file());
         assert!(Config::load(&cfg).builds[LARP_ID].path.join("cache/p.bin").is_file());
@@ -746,10 +882,10 @@ mod tests {
         let l = fake_larp(d.path(), None);
         adopt_existing(&cfg, std::slice::from_ref(&l));
         // sem BUILD.txt
-        assert!(!check_updates(&cfg, &fetch_ok)[0].tem_novidade);
+        assert!(!check_updates(&cfg, &fetch_ok, None)[0].tem_novidade);
         // tag que não está na lista (build própria/mais nova)
         std::fs::write(l.root.join("BUILD.txt"), "built, tag v2027.01.01-amd-9.9, commit x\n").unwrap();
-        assert!(!check_updates(&cfg, &fetch_ok)[0].tem_novidade);
+        assert!(!check_updates(&cfg, &fetch_ok, None)[0].tem_novidade);
     }
 
     #[test]
@@ -808,7 +944,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
-        let v = install_build(&cfg, REVICTORY_ID, &fetch_by_repo, &fake_exe_download, &|| false, &mut |_, _, _| {}).unwrap();
+        let v = install_build(&cfg, REVICTORY_ID, &fetch_by_repo, &fake_exe_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         assert_eq!(v, "3.6");
         let e = &Config::load(&cfg).builds[REVICTORY_ID];
         assert_eq!(e.path, d.path().join("builds").join("revictory-3.6"));
@@ -836,11 +972,11 @@ mod tests {
             c.builds.insert(REVICTORY_ID.into(), BuildEntry::new(old.clone(), s));
             c.save(&cfg).unwrap();
         }
-        let ups = check_updates(&cfg, &fetch_by_repo);
+        let ups = check_updates(&cfg, &fetch_by_repo, None);
         let up = ups.iter().find(|u| u.id == REVICTORY_ID).unwrap();
         assert!(up.tem_novidade);
         assert_eq!(up.nova, "3.6");
-        install_build(&cfg, REVICTORY_ID, &fetch_by_repo, &fake_exe_download, &|| false, &mut |_, _, _| {}).unwrap();
+        install_build(&cfg, REVICTORY_ID, &fetch_by_repo, &fake_exe_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         let e = &Config::load(&cfg).builds[REVICTORY_ID];
         assert_eq!(e.settings.graficos, Level5::Alto);
         assert!(e.path.ends_with("revictory-3.6"));
@@ -869,7 +1005,7 @@ mod tests {
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
         let fetch = |_: &str| github::parse_releases(CNF_RELEASES);
-        let v = install_build(&cfg, CNF_ID, &fetch, &fake_cnf_download, &|| false, &mut |_, _, _| {}).unwrap();
+        let v = install_build(&cfg, CNF_ID, &fetch, &fake_cnf_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         assert_eq!(v, "1.2.3-amd.2");
         let e = &Config::load(&cfg).builds[CNF_ID];
         assert!(e.path.join("bin/launch.ps1").is_file());
@@ -889,11 +1025,159 @@ mod tests {
         let cfg = d.path().join("cfg");
         with_builds_dir(&cfg, &d.path().join("builds"));
         let fetch = |_: &str| github::parse_releases(include_str!("../tests/fixtures/releases-darner.json"));
-        let v = install_build(&cfg, DARNER_ID, &fetch, &fake_exe_download, &|| false, &mut |_, _, _| {}).unwrap();
+        let v = install_build(&cfg, DARNER_ID, &fetch, &fake_exe_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
         assert_eq!(v, "2026.12.04.01");
         let e = &Config::load(&cfg).builds[DARNER_ID];
         assert!(e.path.join("darner.exe").is_file());
         assert!(e.path.ends_with("darner-2026.12.04.01"));
+    }
+
+    // ---------- canais (Estável / Mais nova) ----------
+
+    const TAG_45: &str = "v2026.12.06-amd-4.5";
+    const TAG_451: &str = "v2026.12.06-amd-4.5.1";
+
+    fn lista(tag: &str) -> Lista {
+        let mut builds = std::collections::BTreeMap::new();
+        builds.insert(
+            LARP_ID.to_string(),
+            Estavel { tag: tag.into(), asset: "larp-amd-fix-4.5.zip".into(), sha256: "ab".into(), tamanho: 1, recompila: false },
+        );
+        Lista { serie: 1, builds }
+    }
+
+    fn rels() -> Vec<Release> {
+        github::parse_releases(RELEASES).unwrap()
+    }
+
+    /// Instala a 4.5.1 (mais nova da fixture) pelo canal Mais nova; devolve a pasta.
+    fn com_451(cfg: &Path, builds: &Path) -> PathBuf {
+        with_builds_dir(cfg, builds);
+        install_build(cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
+        Config::load(cfg).builds[LARP_ID].path.clone()
+    }
+
+    #[test]
+    fn estavel_aponta_para_versao_da_lista() {
+        let a = alvo(Canal::Estavel, LARP_ID, Some(&lista(TAG_45)), &rels()).unwrap();
+        assert_eq!(a.tag, TAG_45);
+        assert_eq!(a.versao, "4.5");
+        assert!(a.estavel);
+        assert_eq!(a.sha256, "ab");
+        assert_eq!(a.url, format!("https://github.com/iceboerg00/larp-amd/releases/download/{TAG_45}/larp-amd-fix-4.5.zip"));
+    }
+
+    #[test]
+    fn mais_nova_ignora_lista() {
+        let a = alvo(Canal::MaisNova, LARP_ID, Some(&lista(TAG_45)), &rels()).unwrap();
+        assert_eq!(a.tag, TAG_451);
+        assert!(!a.estavel);
+    }
+
+    #[test]
+    fn sem_lista_estavel_age_como_mais_nova() {
+        assert_eq!(alvo(Canal::Estavel, LARP_ID, None, &rels()).unwrap().tag, TAG_451);
+        assert!(alvo(Canal::Estavel, LARP_ID, None, &[]).is_none());
+    }
+
+    #[test]
+    fn estavel_mais_velha_que_ativa_e_voltar() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        com_451(&cfg, &d.path().join("builds"));
+        let up = &check_updates(&cfg, &fetch_ok, Some(&lista(TAG_45)))[0];
+        assert!(up.tem_novidade);
+        assert!(up.voltar);
+        assert_eq!(up.nova, "4.5");
+        assert_eq!(up.estavel.as_deref(), Some("4.5"));
+        assert_eq!(up.mais_nova.as_deref(), Some("4.5.1"));
+        // Na estável certa: nada a fazer.
+        assert!(!check_updates(&cfg, &fetch_ok, Some(&lista(TAG_451)))[0].tem_novidade);
+    }
+
+    #[test]
+    fn trocar_para_versao_ja_instalada_nao_baixa() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let p451 = com_451(&cfg, &d.path().join("builds"));
+        // a 4.5 já está numa pasta registrada, com um save velho
+        let p45 = d.path().join("builds").join("larp-amd-4.5");
+        install::install_larp(&{
+            let z = d.path().join("z45.zip");
+            std::fs::write(&z, zip_bytes(TAG_45)).unwrap();
+            z
+        }, &p45, None)
+        .unwrap();
+        std::fs::create_dir_all(p45.join("data/7952987A/saves")).unwrap();
+        std::fs::write(p45.join("data/7952987A/saves/S0"), "velho").unwrap();
+        std::fs::create_dir_all(p451.join("data/7952987A/saves")).unwrap();
+        std::fs::write(p451.join("data/7952987A/saves/S0"), "novo").unwrap();
+        let nao_baixa = |_: &str, _: &Path, _: &str, _: u64, _: &mut dyn FnMut(u64, u64)| -> Result<(), DownloadError> {
+            panic!("não devia baixar")
+        };
+        let v = install_build(&cfg, LARP_ID, &fetch_ok, &nao_baixa, &|| false, &mut |_, _, _| {}, Some(&lista(TAG_45)), &cfg.join("bk"), 0).unwrap();
+        assert_eq!(v, "4.5");
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert_eq!(e.path, p45);
+        assert_eq!(std::fs::read_to_string(p45.join("data/7952987A/saves/S0")).unwrap(), "novo");
+        assert_eq!(e.versoes[TAG_451], p451);
+        assert_eq!(e.versoes[TAG_45], p45);
+    }
+
+    #[test]
+    fn pasta_registrada_sumiu_baixa_de_novo() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        com_451(&cfg, &d.path().join("builds"));
+        {
+            let mut c = Config::load(&cfg);
+            let fantasma = d.path().join("sumiu");
+            c.builds.get_mut(LARP_ID).unwrap().versoes.insert(TAG_45.into(), fantasma);
+            c.save(&cfg).unwrap();
+        }
+        let baixou = std::cell::Cell::new(false);
+        let baixa = |u: &str, dest: &Path, s: &str, t: u64, p: &mut dyn FnMut(u64, u64)| {
+            baixou.set(true);
+            fake_download(u, dest, s, t, p)
+        };
+        install_build(&cfg, LARP_ID, &fetch_ok, &baixa, &|| false, &mut |_, _, _| {}, Some(&lista(TAG_45)), &cfg.join("bk"), 0).unwrap();
+        assert!(baixou.get());
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert!(e.path.is_dir());
+        assert_eq!(e.versoes[TAG_45], e.path);
+    }
+
+    #[test]
+    fn set_canal_com_jogo_aberto_recusa() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        com_451(&cfg, &d.path().join("builds"));
+        assert!(set_canal(&cfg, LARP_ID, Canal::MaisNova, &|| true).is_err());
+        assert_eq!(Config::load(&cfg).builds[LARP_ID].canal, Canal::Estavel);
+        set_canal(&cfg, LARP_ID, Canal::MaisNova, &|| false).unwrap();
+        assert_eq!(Config::load(&cfg).builds[LARP_ID].canal, Canal::MaisNova);
+    }
+
+    #[test]
+    fn install_registra_versao_baixada() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let p = com_451(&cfg, &d.path().join("builds"));
+        assert_eq!(Config::load(&cfg).builds[LARP_ID].versoes[TAG_451], p);
+    }
+
+    #[test]
+    fn card_mostra_canal_e_versoes() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        com_451(&cfg, &d.path().join("builds"));
+        let ups = check_updates(&cfg, &fetch_ok, Some(&lista(TAG_45)));
+        let card = build_state(&cfg, sys(), &ups).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
+        assert_eq!(card.canal, Canal::Estavel);
+        assert_eq!(card.estavel.as_deref(), Some("4.5"));
+        assert_eq!(card.mais_nova.as_deref(), Some("4.5.1"));
+        assert!(card.voltar);
+        assert_eq!(card.nova_versao.as_deref(), Some("4.5"));
     }
 
     #[test]

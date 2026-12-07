@@ -39,9 +39,12 @@ async fn get_state() -> app::AppState {
 /// Consulta o GitHub (uma vez ao abrir, ou quando o usuário pede). Sem rede: lista vazia.
 #[tauri::command]
 async fn check_updates() -> Vec<app::UpdateInfo> {
-    let list = tauri::async_runtime::spawn_blocking(|| app::check_updates(&config::config_dir(), &github::fetch_releases))
-        .await
-        .unwrap_or_default();
+    let list = tauri::async_runtime::spawn_blocking(|| {
+        let lista = estaveis_agora();
+        app::check_updates(&config::config_dir(), &github::fetch_releases, lista.as_ref())
+    })
+    .await
+    .unwrap_or_default();
     *UPDATES.lock().unwrap_or_else(|e| e.into_inner()) = list.clone();
     list
 }
@@ -68,10 +71,32 @@ async fn install_build(window: tauri::WebviewWindow, id: String) -> Result<Strin
                 );
             }
         };
-        app::install_build(&config::config_dir(), &id, &github::fetch_releases, &download::download, &launch::game_running, &mut progress)
+        let lista = estaveis_agora();
+        app::install_build(
+            &config::config_dir(),
+            &id,
+            &github::fetch_releases,
+            &download::download,
+            &launch::game_running,
+            &mut progress,
+            lista.as_ref(),
+            &backups_dir(),
+            now_secs(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// A lista de estáveis (do GitHub, ou a guardada neste PC), só se a assinatura conferir.
+fn estaveis_agora() -> Option<estaveis::Lista> {
+    estaveis::carregar(&config::config_dir(), &estaveis::baixar_raw, &selfupdate::CHAVE)
+}
+
+/// Estável ou Mais nova para uma build (a troca de versão vem com install_build).
+#[tauri::command]
+fn set_canal(id: String, canal: config::Canal) -> Result<(), String> {
+    app::set_canal(&config::config_dir(), &id, canal, &launch::game_running)
 }
 
 #[tauri::command]
@@ -342,6 +367,7 @@ pub fn run() {
             get_auto_atualizar,
             set_auto_atualizar,
             atualizar_flamingo,
+            set_canal,
             backup_saves,
             restore_saves,
             load_test_save,

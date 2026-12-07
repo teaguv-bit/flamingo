@@ -34,10 +34,10 @@ impl BuildEntry {
         e
     }
 
-    /// Registra a pasta ativa em `versoes` (pela tag instalada), se ainda não estiver.
+    /// Registra a pasta ativa em `versoes` pela tag instalada (a ativa vale mais que um registro velho).
     pub fn registrar_ativa(&mut self) {
         if let Some(tag) = crate::install::installed_tag(&self.path) {
-            self.versoes.entry(tag).or_insert_with(|| self.path.clone());
+            self.versoes.insert(tag, self.path.clone());
         }
     }
 }
