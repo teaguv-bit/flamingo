@@ -1,0 +1,1 @@
+{"serie":1,"builds":{"larp-amd":{"tag":"v2026.12.06-amd-4.5.1","asset":"larp-amd-fix-4.5.1.zip","sha256":"4e53c149008976c042e50523ddd2226dab8c53d5c9bbee5860608b21efe314fe","tamanho":126979730,"recompila":true},"revictory":{"tag":"v3.6","asset":"ReVictory-RDNA3.exe","sha256":"195a6ca7eb4488cb99c6c9b95cc68be3140c9f68210e10e8db9a67c15c7729ed","tamanho":146533376,"recompila":false}}}

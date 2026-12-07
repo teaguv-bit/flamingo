@@ -112,6 +112,19 @@ mod tests {
         Err("sem rede".into())
     }
 
+    /// A lista publicada no repositório só cita builds do catálogo, com o arquivo certo de cada uma.
+    #[test]
+    fn lista_do_repo_bate_com_catalogo() {
+        let l: Lista = serde_json::from_str(include_str!("../../estaveis.json")).unwrap();
+        assert!(!l.builds.is_empty());
+        for (id, e) in &l.builds {
+            let src = crate::catalog::by_id(id).unwrap_or_else(|| panic!("{id} fora do catálogo"));
+            assert!((src.asset)(&e.asset), "{id}: {} não é o arquivo da build", e.asset);
+            assert_eq!(e.sha256.len(), 64, "{id}: sha256");
+            assert!(e.tamanho > 0, "{id}: tamanho");
+        }
+    }
+
     #[test]
     fn verifica_lista_assinada() {
         let l = verificar(JSON.as_bytes(), &assinar(JSON), &publica()).unwrap();
