@@ -397,9 +397,8 @@ pub fn install_build(
             let old = cfg.builds.get(id).and_then(|e| LarpInstall::detect(&e.path));
             match &old {
                 Some(old) => {
-                    // Build que não foi o Flamingo que instalou (adotada de outra pasta): não tira nada de lá.
-                    let mode =
-                        if old.root.starts_with(&builds_dir) { install::CacheMode::Move } else { install::CacheMode::Copy };
+                    // Copiado, nunca movido: a versão anterior continua pronta para voltar.
+                    let mode = install::CacheMode::Copy;
                     install::update_larp(old, &file, &target, game, mode, rel.recompila, &mut |feito, total| {
                         progress(Fase::Copiando, feito, total)
                     })
@@ -723,6 +722,21 @@ mod tests {
         assert!(old.root.join("data/7952987A/saves/S0").is_file());
         let e = &Config::load(&cfg).builds[LARP_ID];
         assert!(e.path.join("cache/p.bin").is_file());
+    }
+
+    #[test]
+    fn atualizar_dentro_de_builds_mantem_cache_da_versao_antiga() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let old = fake_larp(&d.path().join("builds").join("velha"), None);
+        std::fs::create_dir_all(old.root.join("cache")).unwrap();
+        std::fs::write(old.root.join("cache/p.bin"), "c").unwrap();
+        adopt_existing(&cfg, std::slice::from_ref(&old));
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        install_build(&cfg, LARP_ID, &fetch_ok, &fake_download, &|| false, &mut |_, _, _| {}).unwrap();
+        // A versão antiga continua pronta para voltar (cache copiado, não movido).
+        assert!(old.root.join("cache/p.bin").is_file());
+        assert!(Config::load(&cfg).builds[LARP_ID].path.join("cache/p.bin").is_file());
     }
 
     #[test]

@@ -147,6 +147,31 @@ pub fn update_larp(
     Ok(new)
 }
 
+/// Leva saves e ajustes da versão `de` para a versão `para` (larp/CNF guardam tudo em `data\`).
+/// Os saves que já estavam em `para` vão antes para os backups (aparecem na tela Saves).
+/// `de` nunca é alterada.
+pub fn trocar_dados(de: &Path, para: &Path, backups: &Path, id: &str, now: u64) -> io::Result<()> {
+    let saves_para = para.join("data").join("7952987A").join("saves");
+    match crate::saves::backup(&saves_para, backups, id, now) {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let data_de = de.join("data");
+    if data_de.is_dir() {
+        let data_para = para.join("data");
+        if data_para.exists() {
+            std::fs::remove_dir_all(&data_para)?;
+        }
+        copy_dir(&data_de, &data_para)?;
+    }
+    let bindings = de.join("bindings.ini");
+    if bindings.is_file() {
+        std::fs::copy(&bindings, para.join("bindings.ini"))?;
+    }
+    Ok(())
+}
+
 const SHADER_DIRS: [&str; 2] = ["pipelines", "shaders"];
 
 fn bring_cache(
@@ -345,6 +370,39 @@ mod tests {
         assert_eq!(l.root, target);
         assert_eq!(l.game_dir(), Some(game));
         assert!(!d.path().join("builds/larp-amd-4.5.1.tmp").exists());
+    }
+
+    fn pasta_com_save(raiz: &Path, conteudo: &str) {
+        std::fs::create_dir_all(raiz.join("data/7952987A/saves")).unwrap();
+        std::fs::write(raiz.join("data/7952987A/saves/S0"), conteudo).unwrap();
+    }
+
+    #[test]
+    fn troca_leva_saves_e_faz_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, backups) = (d.path().join("a"), d.path().join("b"), d.path().join("backups"));
+        pasta_com_save(&a, "novo");
+        std::fs::write(a.join("bindings.ini"), "teclas").unwrap();
+        pasta_com_save(&b, "velho");
+        trocar_dados(&a, &b, &backups, "larp-amd", 1_765_000_000).unwrap();
+        assert_eq!(std::fs::read_to_string(b.join("data/7952987A/saves/S0")).unwrap(), "novo");
+        assert_eq!(std::fs::read_to_string(b.join("bindings.ini")).unwrap(), "teclas");
+        assert_eq!(std::fs::read_to_string(a.join("data/7952987A/saves/S0")).unwrap(), "novo");
+        let feitos = crate::saves::list_backups(&backups, "larp-amd");
+        assert_eq!(feitos.len(), 1);
+        let copia = backups.join("larp-amd").join(&feitos[0].nome).join("S0");
+        assert_eq!(std::fs::read_to_string(copia).unwrap(), "velho");
+    }
+
+    #[test]
+    fn troca_sem_data_no_destino_nao_cria_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, backups) = (d.path().join("a"), d.path().join("b"), d.path().join("backups"));
+        pasta_com_save(&a, "novo");
+        std::fs::create_dir_all(&b).unwrap();
+        trocar_dados(&a, &b, &backups, "larp-amd", 1_765_000_000).unwrap();
+        assert_eq!(std::fs::read_to_string(b.join("data/7952987A/saves/S0")).unwrap(), "novo");
+        assert!(!backups.exists());
     }
 
     #[test]
