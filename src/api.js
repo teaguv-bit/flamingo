@@ -30,5 +30,5 @@ export const versaoFlamingo = () => invoke('versao_flamingo');
 export const getAutoAtualizar = () => invoke('get_auto_atualizar');
 export const setAutoAtualizar = (ligado) => invoke('set_auto_atualizar', { ligado });
 export const atualizarFlamingo = (auto) => invoke('atualizar_flamingo', { auto });
-export const setCanal = (id, canal) => invoke('set_canal', { id, canal });
+export const trocarVersao = (id, canal) => invoke('trocar_versao', { id, canal });
 export const resetarShaders = (id) => invoke('resetar_shaders', { id });

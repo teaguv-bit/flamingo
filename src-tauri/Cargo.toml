@@ -1,6 +1,6 @@
 [package]
 name = "flamingo"
-version = "0.5.0"
+version = "0.5.1"
 description = "Flamingo: launcher simples para as builds de GTA VI no PC"
 edition = "2024"
 rust-version = "1.92"
@@ -24,6 +24,10 @@ sha2 = "0.10"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 hex = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+# Lista de processos direto do Windows (sem tasklist: instantâneo e sem janela de console).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
 
 [dev-dependencies]
 tempfile = "3"

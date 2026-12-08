@@ -481,6 +481,67 @@ pub enum Fase {
     Pronto,
 }
 
+/// A pasta, dentro da pasta de builds, onde a versão `tag` já está instalada (registrada ou na
+/// pasta padrão). Pasta adotada (fora da pasta de builds) nunca vira destino de troca.
+fn pasta_no_pc(cfg: &Config, id: &str, tag: &str, versao: &str) -> Option<PathBuf> {
+    let builds_dir = cfg.builds_dir();
+    cfg.builds
+        .get(id)
+        .and_then(|e| e.versoes.get(tag).cloned())
+        .into_iter()
+        .chain(std::iter::once(install::target_dir(&builds_dir, id, versao)))
+        .filter(|p| p.starts_with(&builds_dir))
+        .find(|p| detect(id, p).is_some() && install::installed_tag(p).as_deref() == Some(tag))
+}
+
+/// Ativa `pasta` (versão já no PC): saves e controles da ativa vão junto (larp/CNF, com backup).
+fn trocar_para_pasta(config_dir: &Path, id: &str, pasta: PathBuf, backups: &Path, now: u64) -> Result<(), String> {
+    let cfg = Config::load(config_dir);
+    let kind = catalog::by_id(id).map(|s| s.kind);
+    let ativa = cfg.builds.get(id).map(|e| e.path.clone()).filter(|p| p.is_dir());
+    if let (Some(Kind::Larp | Kind::Cnf), Some(de)) = (kind, ativa.as_deref()) {
+        install::trocar_dados(de, &pasta, backups, id, now).map_err(|e| {
+            eprintln!("flamingo: troca de versão falhou: {e}");
+            install_error_text(&e)
+        })?;
+    }
+    let _lock = config_lock();
+    let mut cfg = Config::load(config_dir);
+    let settings = cfg.builds.get(id).map(|e| e.settings).unwrap_or_else(UserSettings::nosso_melhor_larp);
+    ativar(&mut cfg, id, pasta, settings);
+    cfg.selected.get_or_insert_with(|| id.into());
+    cfg.save(config_dir).map_err(|e| e.to_string())
+}
+
+/// Troca de versão pelo seletor, sem internet: grava o canal e, se a versão dele já está no PC,
+/// ativa a pasta dela na hora. `releases`: as do GitHub já consultadas; `lista`: a guardada.
+/// Ok(true): pronta (trocou, ou já estava nela). Ok(false): essa versão precisa ser baixada.
+#[allow(clippy::too_many_arguments)]
+pub fn trocar_versao(
+    config_dir: &Path,
+    id: &str,
+    canal: Canal,
+    releases: &[Release],
+    lista: Option<&Lista>,
+    running: &dyn Fn() -> bool,
+    backups: &Path,
+    now: u64,
+) -> Result<bool, String> {
+    set_canal(config_dir, id, canal, running)?;
+    let Some(a) = alvo(canal, id, lista, releases) else { return Ok(false) };
+    let cfg = Config::load(config_dir);
+    let ativa = cfg.builds.get(id).map(|e| e.path.clone());
+    if ativa.as_deref().and_then(install::installed_tag).as_deref() == Some(a.tag.as_str()) {
+        return Ok(true);
+    }
+    let Some(pasta) = pasta_no_pc(&cfg, id, &a.tag, &a.versao) else { return Ok(false) };
+    if running() {
+        return Err("Feche o jogo antes de trocar de versão.".into());
+    }
+    trocar_para_pasta(config_dir, id, pasta, backups, now)?;
+    Ok(true)
+}
+
 /// Deixa a build `id` na versão alvo do seu canal: troca de pasta se essa versão já está no PC
 /// (saves vão junto, com backup), senão baixa e instala. Devolve a versão ("4.5.1").
 #[allow(clippy::too_many_arguments)]
@@ -512,32 +573,12 @@ pub fn install_build(
     }
 
     // Essa versão já está no PC (registrada, ou na pasta padrão): só troca.
-    let ja_tem = cfg
-        .builds
-        .get(id)
-        .and_then(|e| e.versoes.get(&a.tag).cloned())
-        .into_iter()
-        .chain(std::iter::once(target.clone()))
-        // Pasta adotada (fora da pasta de builds) nunca vira destino de troca: nada se escreve nela.
-        .filter(|p| p.starts_with(&builds_dir))
-        .find(|p| detect(id, p).is_some() && install::installed_tag(p).as_deref() == Some(a.tag.as_str()));
-    if let Some(pasta) = ja_tem {
+    if let Some(pasta) = pasta_no_pc(&cfg, id, &a.tag, &version) {
         if running() {
             return Err("O jogo já está aberto. Feche o jogo e clique de novo.".into());
         }
         progress(Fase::Instalando, 0, 0);
-        if let (Kind::Larp | Kind::Cnf, Some(de)) = (src.kind, ativa.as_deref().filter(|p| p.is_dir())) {
-            install::trocar_dados(de, &pasta, backups, id, now).map_err(|e| {
-                eprintln!("flamingo: troca de versão falhou: {e}");
-                install_error_text(&e)
-            })?;
-        }
-        let _lock = config_lock();
-        let mut cfg = Config::load(config_dir);
-        let settings = cfg.builds.get(id).map(|e| e.settings).unwrap_or_else(UserSettings::nosso_melhor_larp);
-        ativar(&mut cfg, id, pasta, settings);
-        cfg.selected.get_or_insert_with(|| id.into());
-        cfg.save(config_dir).map_err(|e| e.to_string())?;
+        trocar_para_pasta(config_dir, id, pasta, backups, now)?;
         progress(Fase::Pronto, 0, 0);
         return Ok(version);
     }
@@ -1268,6 +1309,66 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p45.join("data/7952987A/saves/S0")).unwrap(), "novo");
         assert_eq!(e.versoes[TAG_451], p451);
         assert_eq!(e.versoes[TAG_45], p45);
+    }
+
+    /// 4.5.1 ativa (com save "novo") e a 4.5 já instalada numa pasta registrada (save "velho").
+    fn com_45_e_451(d: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let cfg = d.join("cfg");
+        let p451 = com_451(&cfg, &d.join("builds"));
+        let p45 = d.join("builds").join("larp-amd-4.5");
+        let z = d.join("z45.zip");
+        std::fs::write(&z, zip_bytes(TAG_45)).unwrap();
+        install::install_larp(&z, &p45, None).unwrap();
+        std::fs::create_dir_all(p45.join("data/7952987A/saves")).unwrap();
+        std::fs::write(p45.join("data/7952987A/saves/S0"), "velho").unwrap();
+        std::fs::create_dir_all(p451.join("data/7952987A/saves")).unwrap();
+        std::fs::write(p451.join("data/7952987A/saves/S0"), "novo").unwrap();
+        let mut c = Config::load(&cfg);
+        c.builds.get_mut(LARP_ID).unwrap().versoes.insert(TAG_45.into(), p45.clone());
+        c.save(&cfg).unwrap();
+        (cfg, p45, p451)
+    }
+
+    #[test]
+    fn trocar_versao_no_pc_e_local_e_leva_o_save() {
+        let d = tempfile::tempdir().unwrap();
+        let (cfg, p45, p451) = com_45_e_451(d.path());
+        let l = lista(TAG_45);
+        assert!(trocar_versao(&cfg, LARP_ID, Canal::Estavel, &rels(), Some(&l), &|| false, &cfg.join("bk"), 0).unwrap());
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert_eq!((e.canal, &e.path), (Canal::Estavel, &p45));
+        assert_eq!(std::fs::read_to_string(p45.join("data/7952987A/saves/S0")).unwrap(), "novo");
+        // E de volta para a mais nova, também sem rede.
+        std::fs::write(p45.join("data/7952987A/saves/S0"), "jogado na 4.5").unwrap();
+        assert!(trocar_versao(&cfg, LARP_ID, Canal::MaisNova, &rels(), Some(&l), &|| false, &cfg.join("bk"), 0).unwrap());
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        assert_eq!((e.canal, &e.path), (Canal::MaisNova, &p451));
+        assert_eq!(std::fs::read_to_string(p451.join("data/7952987A/saves/S0")).unwrap(), "jogado na 4.5");
+    }
+
+    #[test]
+    fn trocar_versao_que_nao_esta_no_pc_pede_download() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let p451 = com_451(&cfg, &d.path().join("builds"));
+        let l = lista(TAG_45);
+        assert!(!trocar_versao(&cfg, LARP_ID, Canal::Estavel, &rels(), Some(&l), &|| false, &cfg.join("bk"), 0).unwrap());
+        let e = &Config::load(&cfg).builds[LARP_ID];
+        // O canal fica gravado; a pasta só muda depois do download.
+        assert_eq!((e.canal, &e.path), (Canal::Estavel, &p451));
+        // Sem as versões do GitHub (ainda não consultadas) a mais nova não é conhecida: também baixa.
+        assert!(!trocar_versao(&cfg, LARP_ID, Canal::MaisNova, &[], Some(&l), &|| false, &cfg.join("bk"), 0).unwrap());
+    }
+
+    #[test]
+    fn trocar_versao_ja_ativa_e_jogo_aberto() {
+        let d = tempfile::tempdir().unwrap();
+        let (cfg, _, p451) = com_45_e_451(d.path());
+        let l = lista(TAG_45);
+        assert!(trocar_versao(&cfg, LARP_ID, Canal::MaisNova, &rels(), Some(&l), &|| false, &cfg.join("bk"), 0).unwrap());
+        assert_eq!(Config::load(&cfg).builds[LARP_ID].path, p451);
+        assert!(trocar_versao(&cfg, LARP_ID, Canal::Estavel, &rels(), Some(&l), &|| true, &cfg.join("bk"), 0).is_err());
+        assert_eq!(Config::load(&cfg).builds[LARP_ID].canal, Canal::MaisNova);
     }
 
     #[test]

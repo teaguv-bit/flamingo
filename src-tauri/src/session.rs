@@ -100,13 +100,33 @@ fn seconds_of_day(line: &str) -> Option<u64> {
     u64::try_from(days * 86_400 + h * 3600 + mi * 60 + s).ok()
 }
 
+/// Resumos já feitos, por arquivo (tamanho e data dizem se mudou): o log do Darner passa de
+/// 40 MB e a tela pede o resumo a cada atualização.
+type Chave = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
+static RESUMOS: std::sync::Mutex<Vec<(Chave, SessionSummary)>> = std::sync::Mutex::new(Vec::new());
+
+/// Resumo de um log (sem o arquivo: vazio). Só lê de novo se o arquivo mudou.
+pub fn summarize_file(path: &Path) -> SessionSummary {
+    let Ok(meta) = std::fs::metadata(path) else { return SessionSummary::default() };
+    let chave: Chave = (path.to_path_buf(), meta.len(), meta.modified().ok());
+    let mut resumos = RESUMOS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, s)) = resumos.iter().find(|(k, _)| *k == chave) {
+        return s.clone();
+    }
+    let s = std::fs::read(path).map(|b| summarize(&String::from_utf8_lossy(&b))).unwrap_or_default();
+    resumos.retain(|((p, _, _), _)| p != path);
+    resumos.push((chave, s.clone()));
+    s
+}
+
 /// Lê `logs\play.log` (sessão encerrada) ou `logs\play.log.err` (jogo aberto).
 pub fn last_session(root: &Path) -> SessionSummary {
     let logs = root.join("logs");
     ["play.log", "play.log.err"]
         .iter()
-        .find_map(|f| std::fs::read(logs.join(f)).ok())
-        .map(|b| summarize(&String::from_utf8_lossy(&b)))
+        .map(|f| logs.join(f))
+        .find(|p| p.is_file())
+        .map(|p| summarize_file(&p))
         .unwrap_or_default()
 }
 
@@ -126,6 +146,20 @@ mod tests {
         assert!((30.0..=60.0).contains(&tela), "{tela}");
         assert!(s.minutos.is_some());
         assert!(!s.travou);
+    }
+
+    #[test]
+    fn resumo_do_arquivo_acompanha_mudancas() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("play.log");
+        let linha = |fps: u32| format!("2026-12-05T14:25:01.3Z  INFO darner_gpu::host: {fps}.0 fps, 1 ms/frame (x), 3100 draws/frame\n");
+        std::fs::write(&p, linha(20)).unwrap();
+        assert_eq!(summarize_file(&p).fps_real, Some(20.0));
+        assert_eq!(summarize_file(&p).fps_real, Some(20.0));
+        // Sessão nova no mesmo arquivo: o resumo muda junto.
+        std::fs::write(&p, linha(40) + &linha(40)).unwrap();
+        assert_eq!(summarize_file(&p).fps_real, Some(40.0));
+        assert_eq!(summarize_file(&d.path().join("nao-existe.log")), SessionSummary::default());
     }
 
     #[test]

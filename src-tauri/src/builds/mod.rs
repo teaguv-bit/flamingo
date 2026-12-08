@@ -110,12 +110,9 @@ impl Install {
     pub fn last_session(&self) -> SessionSummary {
         match self {
             Install::Larp(l) | Install::Cnf(l) => crate::session::last_session(&l.root),
-            Install::Revictory(r) => std::fs::read(r.log_path())
-                .map(|b| crate::session::summarize(&String::from_utf8_lossy(&b)))
-                .unwrap_or_default(),
+            Install::Revictory(r) => crate::session::summarize_file(&r.log_path()),
             Install::Darner(r) => darner::newest_play_log(&r.logs_dir())
-                .and_then(|p| std::fs::read(p).ok())
-                .map(|b| crate::session::summarize(&String::from_utf8_lossy(&b)))
+                .map(|p| crate::session::summarize_file(&p))
                 .unwrap_or_default(),
         }
     }

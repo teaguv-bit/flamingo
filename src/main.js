@@ -216,14 +216,14 @@ api.onInstallProgress(({ id, fase, feito, total }) => {
   });
 });
 
-/** Grava o canal e já deixa a build na versão dele (troca de pasta ou download). */
+/** Seletor de versão: se a versão já está no PC a troca é local e instantânea; senão, baixa. */
 async function trocarCanal(id, canal) {
   try {
-    await api.setCanal(id, canal);
-    updates = await api.checkUpdates();
+    const troca = await api.trocarVersao(id, canal);
+    updates = troca.updates;
     await loadState();
-    if (state.builds.find((b) => b.id === id)?.nova_versao) await install(id);
-    else if (active.kind === 'build') drawMain();
+    if (active.kind === 'build') drawMain();
+    if (!troca.pronta) await install(id);
   } catch (e) {
     showToast(String(e), 'error', 12000);
     if (active.kind === 'build') drawMain();

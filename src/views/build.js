@@ -61,12 +61,17 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
   function canalSwitch() {
     if (!card.estavel) return '';
     const off = installing != null ? 'disabled' : '';
-    const btn = (canal, rotulo) =>
-      `<button class="canal-opt" data-canal="${canal}" aria-pressed="${card.canal === canal}" ${off}>${rotulo}</button>`;
-    return `<div class="canal" role="group" aria-label="Versão">
-        ${btn('estavel', `Estável · ${esc(card.estavel)}`)}
-        ${btn('mais_nova', `Mais nova · ${esc(card.mais_nova ?? '?')} <span class="canal-note">(não testada)</span>`)}
-      </div>`;
+    const opt = (canal, rotulo) =>
+      `<option value="${canal}" ${card.canal === canal ? 'selected' : ''}>${rotulo}</option>`;
+    return `<label class="canal">
+        <span class="canal-label">Versão</span>
+        <span class="canal-box">
+          <select data-canal ${off}>
+            ${opt('estavel', `Estável · ${esc(card.estavel)}`)}
+            ${opt('mais_nova', `Mais nova · ${esc(card.mais_nova ?? '?')} (não testada)`)}
+          </select>
+        </span>
+      </label>`;
   }
 
   function installColumn() {
@@ -193,13 +198,12 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
     }),
   );
   el.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => onOpenPath(b.dataset.open)));
-  el.querySelectorAll('[data-canal]').forEach((b) =>
-    b.addEventListener('click', () => {
-      if (b.dataset.canal === card.canal) return;
-      el.querySelectorAll('[data-canal]').forEach((x) => (x.disabled = true));
-      onCanal(b.dataset.canal);
-    }),
-  );
+  const canalSel = el.querySelector('select[data-canal]');
+  canalSel?.addEventListener('change', () => {
+    if (canalSel.value === card.canal) return;
+    canalSel.disabled = true;
+    onCanal(canalSel.value);
+  });
   // Dois cliques: o primeiro só pede confirmação.
   const reset = el.querySelector('[data-reset-shaders]');
   let armado = null;

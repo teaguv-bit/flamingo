@@ -17,7 +17,8 @@ pub mod system;
 
 use model::{Preset, UserSettings};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
 /// Detectar o PC custa ~1 s (PowerShell); faz uma vez por execução.
@@ -36,12 +37,60 @@ async fn get_state() -> app::AppState {
     app::build_state(&dir, system_info(), &UPDATES.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Versões do GitHub já consultadas, por repositório: a troca de versão usa estas, sem rede.
+static RELEASES: Mutex<BTreeMap<String, Vec<github::Release>>> = Mutex::new(BTreeMap::new());
+
+/// Consulta o GitHub e guarda o resultado para a troca de versão.
+fn fetch_guardando(repo: &str) -> Result<Vec<github::Release>, String> {
+    let r = github::fetch_releases(repo)?;
+    RELEASES.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_owned(), r.clone());
+    Ok(r)
+}
+
+/// Só o que já foi consultado (nada de rede).
+fn fetch_guardado(repo: &str) -> Result<Vec<github::Release>, String> {
+    RELEASES.lock().unwrap_or_else(|e| e.into_inner()).get(repo).cloned().ok_or_else(|| "ainda não consultado".into())
+}
+
+/// A lista de estáveis guardada neste PC (sem rede), só se a assinatura conferir.
+fn estaveis_guardada() -> Option<estaveis::Lista> {
+    estaveis::carregar(&config::config_dir(), &|_| Err("sem rede".into()), &selfupdate::CHAVE)
+}
+
+#[derive(serde::Serialize)]
+struct Troca {
+    /// A versão escolhida já está ativa; false: precisa baixar (install_build).
+    pronta: bool,
+    updates: Vec<app::UpdateInfo>,
+}
+
+/// O seletor de versão: troca na hora quando a versão já está no PC, sem consultar a internet.
+#[tauri::command]
+async fn trocar_versao(id: String, canal: config::Canal) -> Result<Troca, String> {
+    if app::is_installing() {
+        return Err("Espere a instalação terminar.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = config::config_dir();
+        let lista = estaveis_guardada();
+        let repo = catalog::by_id(&id).map(|s| s.repo).unwrap_or_default();
+        let releases = fetch_guardado(repo).unwrap_or_default();
+        let pronta =
+            app::trocar_versao(&dir, &id, canal, &releases, lista.as_ref(), &launch::game_running, &backups_dir(), now_secs())?;
+        let updates = app::check_updates(&dir, &fetch_guardado, lista.as_ref());
+        *UPDATES.lock().unwrap_or_else(|e| e.into_inner()) = updates.clone();
+        Ok(Troca { pronta, updates })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Consulta o GitHub (uma vez ao abrir, ou quando o usuário pede). Sem rede: lista vazia.
 #[tauri::command]
 async fn check_updates() -> Vec<app::UpdateInfo> {
     let list = tauri::async_runtime::spawn_blocking(|| {
         let lista = estaveis_agora();
-        app::check_updates(&config::config_dir(), &github::fetch_releases, lista.as_ref())
+        app::check_updates(&config::config_dir(), &fetch_guardando, lista.as_ref())
     })
     .await
     .unwrap_or_default();
@@ -75,7 +124,7 @@ async fn install_build(window: tauri::WebviewWindow, id: String) -> Result<Strin
         app::install_build(
             &config::config_dir(),
             &id,
-            &github::fetch_releases,
+            &fetch_guardando,
             &download::download,
             &launch::game_running,
             &mut progress,
@@ -99,12 +148,6 @@ fn resetar_shaders(id: String) -> Result<(), String> {
         return Err("Espere a instalação terminar.".into());
     }
     app::resetar_shaders(&config::config_dir(), &id, &launch::game_running)
-}
-
-/// Estável ou Mais nova para uma build (a troca de versão vem com install_build).
-#[tauri::command]
-fn set_canal(id: String, canal: config::Canal) -> Result<(), String> {
-    app::set_canal(&config::config_dir(), &id, canal, &launch::game_running)
 }
 
 #[tauri::command]
@@ -375,7 +418,7 @@ pub fn run() {
             get_auto_atualizar,
             set_auto_atualizar,
             atualizar_flamingo,
-            set_canal,
+            trocar_versao,
             resetar_shaders,
             backup_saves,
             restore_saves,

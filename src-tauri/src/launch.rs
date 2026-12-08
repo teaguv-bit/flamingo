@@ -41,24 +41,59 @@ pub fn launch_command(root: &Path, preset: Preset) -> (PathBuf, Vec<String>) {
     (system_path("powershell.exe"), args)
 }
 
-/// Lista de processos (`tasklist /FO CSV /NH`) contém algum processo de jogo?
+/// Algum processo de jogo aberto? (Lista do próprio Windows: instantânea, sem abrir janela.)
 pub fn game_running() -> bool {
-    let Ok(out) = system_cmd("tasklist").args(["/FO", "CSV", "/NH"]).output() else {
-        return false;
-    };
-    tasklist_has_game(&String::from_utf8_lossy(&out.stdout))
+    process_names().is_some_and(has_game)
 }
 
 /// Para atualizar: na dúvida (lista de processos falhou), considera o jogo aberto.
 pub fn game_running_or_unknown() -> bool {
-    let Ok(out) = system_cmd("tasklist").args(["/FO", "CSV", "/NH"]).output() else { return true };
-    !out.status.success() || tasklist_has_game(&String::from_utf8_lossy(&out.stdout))
+    process_names().is_none_or(has_game)
+}
+
+/// Nomes dos executáveis em execução (None: o Windows não deu a lista).
+#[cfg(windows)]
+pub fn process_names() -> Option<Vec<String>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: snapshot e entrada usados só aqui; a entrada vai zerada com dwSize, como a API pede.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut nomes = Vec::new();
+        let mut ok = Process32FirstW(snap, &mut e) != 0;
+        while ok {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            nomes.push(String::from_utf16_lossy(&e.szExeFile[..n]));
+            ok = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+        (!nomes.is_empty()).then_some(nomes)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_names() -> Option<Vec<String>> {
+    None
 }
 
 /// Programa do Windows pelo caminho completo (System32): um `tasklist.exe` ou `powershell.exe`
-/// largado na pasta do Flamingo nunca roda no lugar do verdadeiro.
+/// largado na pasta do Flamingo nunca roda no lugar do verdadeiro. Nunca abre janela de console.
 pub fn system_cmd(name: &str) -> std::process::Command {
-    std::process::Command::new(system_path(name))
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(system_path(name));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
 }
 
 pub fn system_path(name: &str) -> PathBuf {
@@ -71,11 +106,8 @@ pub fn system_path(name: &str) -> PathBuf {
     }
 }
 
-pub fn tasklist_has_game(csv: &str) -> bool {
-    csv.lines().any(|line| {
-        let name = line.split(',').next().unwrap_or("").trim().trim_matches('"');
-        GAME_PROCESSES.iter().any(|g| name.eq_ignore_ascii_case(g))
-    })
+pub fn has_game(nomes: impl IntoIterator<Item = String>) -> bool {
+    nomes.into_iter().any(|n| GAME_PROCESSES.iter().any(|g| n.eq_ignore_ascii_case(g)))
 }
 
 /// Recusa se o jogo estiver aberto (sem gravar nada); senão grava o perfil e inicia.
@@ -221,10 +253,20 @@ mod tests {
     }
 
     #[test]
-    fn tasklist_detects_game_case_insensitive() {
-        assert!(tasklist_has_game("\"explorer.exe\",\"1\"\r\n\"Larp.exe\",\"2\"\r\n"));
-        assert!(!tasklist_has_game("\"explorer.exe\",\"1\"\r\n\"larp-helper.exe\",\"2\"\r\n"));
-        assert!(tasklist_has_game("\"ReVictory-RDNA3.exe\",\"7\"\r\n"));
+    fn detects_game_case_insensitive() {
+        let tem = |nomes: &[&str]| has_game(nomes.iter().map(|s| s.to_string()));
+        assert!(tem(&["explorer.exe", "Larp.exe"]));
+        assert!(!tem(&["explorer.exe", "larp-helper.exe"]));
+        assert!(tem(&["ReVictory-RDNA3.exe"]));
+    }
+
+    #[test]
+    fn lista_de_processos_do_windows_funciona() {
+        let nomes = process_names().expect("lista de processos");
+        // O próprio teste está rodando: o nome dele aparece na lista.
+        let eu = std::env::current_exe().unwrap();
+        let eu = eu.file_name().unwrap().to_string_lossy().to_string();
+        assert!(nomes.iter().any(|n| n.eq_ignore_ascii_case(&eu)), "{eu} fora de {} processos", nomes.len());
     }
 
     #[test]

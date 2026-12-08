@@ -148,14 +148,18 @@ pub fn update_larp(
 }
 
 /// Leva saves e ajustes da versão `de` para a versão `para` (larp/CNF guardam tudo em `data\`).
-/// Os saves que já estavam em `para` vão antes para os backups (aparecem na tela Saves).
+/// Os saves que já estavam em `para` vão antes para os backups (aparecem na tela Saves), a não
+/// ser que sejam iguais aos que chegam (ir e voltar sem jogar não enche a lista de backups).
 /// `de` nunca é alterada.
 pub fn trocar_dados(de: &Path, para: &Path, backups: &Path, id: &str, now: u64) -> io::Result<()> {
-    let saves_para = para.join("data").join("7952987A").join("saves");
-    match crate::saves::backup(&saves_para, backups, id, now) {
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+    let saves = |raiz: &Path| raiz.join("data").join("7952987A").join("saves");
+    let saves_para = saves(para);
+    if !mesmo_conteudo(&saves(de), &saves_para) {
+        match crate::saves::backup(&saves_para, backups, id, now) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
     }
     let data_de = de.join("data");
     if data_de.is_dir() {
@@ -170,6 +174,29 @@ pub fn trocar_dados(de: &Path, para: &Path, backups: &Path, id: &str, now: u64) 
         std::fs::copy(&bindings, para.join("bindings.ini"))?;
     }
     Ok(())
+}
+
+/// As duas pastas existem e têm os mesmos arquivos, byte a byte (na dúvida: false).
+fn mesmo_conteudo(a: &Path, b: &Path) -> bool {
+    fn lista(raiz: &Path, dir: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) -> io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let p = e.path();
+            if e.file_type()?.is_dir() {
+                lista(raiz, &p, out)?;
+            } else {
+                out.push((p.strip_prefix(raiz).unwrap_or(&p).to_path_buf(), std::fs::read(&p)?));
+            }
+        }
+        Ok(())
+    }
+    let ler = |raiz: &Path| -> Option<Vec<_>> {
+        let mut v = Vec::new();
+        lista(raiz, raiz, &mut v).ok()?;
+        v.sort();
+        Some(v)
+    };
+    matches!((ler(a), ler(b)), (Some(x), Some(y)) if x == y)
 }
 
 const SHADER_DIRS: [&str; 2] = ["pipelines", "shaders"];
@@ -392,6 +419,22 @@ mod tests {
         assert_eq!(feitos.len(), 1);
         let copia = backups.join("larp-amd").join(&feitos[0].nome).join("S0");
         assert_eq!(std::fs::read_to_string(copia).unwrap(), "velho");
+    }
+
+    #[test]
+    fn troca_com_saves_iguais_nao_cria_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b, backups) = (d.path().join("a"), d.path().join("b"), d.path().join("backups"));
+        pasta_com_save(&a, "mesmo");
+        pasta_com_save(&b, "mesmo");
+        // Ir e voltar entre versões sem jogar: nada a perder, nenhum backup repetido.
+        trocar_dados(&a, &b, &backups, "larp-amd", 1_765_000_000).unwrap();
+        trocar_dados(&b, &a, &backups, "larp-amd", 1_765_000_001).unwrap();
+        assert!(crate::saves::list_backups(&backups, "larp-amd").is_empty());
+        // Um arquivo a mais no destino já conta como diferente.
+        std::fs::write(b.join("data/7952987A/saves/S1"), "extra").unwrap();
+        trocar_dados(&a, &b, &backups, "larp-amd", 1_765_000_002).unwrap();
+        assert_eq!(crate::saves::list_backups(&backups, "larp-amd").len(), 1);
     }
 
     #[test]
