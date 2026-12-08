@@ -36,7 +36,9 @@ try {
         } elseif ($Debug) {
             cmd /c "npm run build > `"$log`" 2>&1 && cargo build --manifest-path src-tauri\Cargo.toml >> `"$log`" 2>&1"
         } else {
-            cmd /c "cargo test --manifest-path src-tauri\Cargo.toml $Filtro > `"$log`" 2>&1"
+            # Depois dos testes, o assinar.exe de verdade (o cargo test so compila a versao de teste dele):
+            # assim ele sempre assina com a versao atual do Cargo.toml.
+            cmd /c "cargo test --manifest-path src-tauri\Cargo.toml $Filtro > `"$log`" 2>&1 && cargo build --manifest-path src-tauri\Cargo.toml --example assinar >> `"$log`" 2>&1"
         }
         $codigo = $LASTEXITCODE
     } finally { Pop-Location }
