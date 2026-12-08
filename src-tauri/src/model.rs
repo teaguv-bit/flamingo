@@ -72,7 +72,6 @@ pub enum DarnerPreset {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
-    Padrao,
     SeriesS,
     SeriesX,
 }

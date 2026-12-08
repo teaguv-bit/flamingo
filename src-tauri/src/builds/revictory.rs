@@ -3,7 +3,7 @@
 //! as escolhas como variáveis `LARP_*`, como a janela oficial faz.
 
 use crate::controller::Escolha;
-use crate::model::{FpsCap, Preset, UserSettings, WindowMode};
+use crate::model::Preset;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -33,9 +33,6 @@ impl RevictoryInstall {
     pub fn data_dir(&self) -> PathBuf {
         self.home.join("data")
     }
-    pub fn settings_path(&self) -> PathBuf {
-        self.data_dir().join("7952987A").join("settings.ini")
-    }
     pub fn log_path(&self) -> PathBuf {
         self.home.join("logs").join("launcher-output.txt")
     }
@@ -58,36 +55,19 @@ pub fn args(preset: Preset, game: &Path) -> Vec<OsString> {
     a
 }
 
-/// Variáveis para o jogo. Series S/X: só as fixas e o modo de janela (o resto de fábrica).
-pub fn plan_env(preset: Preset, s: &UserSettings, data_dir: &Path, c: &Escolha) -> Vec<(String, OsString)> {
+/// Variáveis para o jogo: só as fixas e os controles. Gráficos, FPS e modo de tela ficam no F10.
+pub fn plan_env(data_dir: &Path, c: &Escolha) -> Vec<(String, OsString)> {
     let mut env: Vec<(String, OsString)> = vec![("LARP_DATA_DIR".into(), data_dir.as_os_str().to_owned())];
     let mut set = |k: &str, v: &str| env.push((k.to_owned(), OsString::from(v)));
     // O que a janela oficial do ReVictory sempre liga.
     set("LARP_DS_TRIGGERS", "1");
     set("LARP_TRAINER", "1");
     set("LARP_ENV_START_ONLY", "1");
-    if s.modo == WindowMode::TelaCheia {
-        set("LARP_DISPLAY_MODE", "borderless");
-    }
     if let Some(p) = c.prompts {
         set("LARP_PROMPTS", p);
     }
     if let Some(m) = c.mouse_sens {
         set("LARP_MOUSE_SENS", &m.to_string());
-    }
-    if preset == Preset::Padrao {
-        set(
-            "LARP_FRAME_RATE",
-            match s.fps {
-                FpsCap::F30 => "30",
-                FpsCap::F40 => "40",
-                FpsCap::F60 => "60",
-            },
-        );
-        if s.geracao_quadros {
-            set("LARP_FRAME_GENERATION", "2");
-            set("LARP_FRAME_GENERATOR", "fsr");
-        }
     }
     env
 }
@@ -101,56 +81,31 @@ mod tests {
     }
 
     #[test]
-    fn padrao_env_is_our_best() {
-        let env = plan_env(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\D\data"), &Escolha::default());
+    fn env_is_only_the_fixed_ones() {
+        let env = plan_env(Path::new(r"C:\D\data"), &Escolha::default());
         assert_eq!(val(&env, "LARP_DATA_DIR"), Some(r"C:\D\data"));
         assert_eq!(val(&env, "LARP_DS_TRIGGERS"), Some("1"));
         assert_eq!(val(&env, "LARP_TRAINER"), Some("1"));
         assert_eq!(val(&env, "LARP_ENV_START_ONLY"), Some("1"));
-        assert_eq!(val(&env, "LARP_FRAME_GENERATION"), Some("2"));
-        assert_eq!(val(&env, "LARP_FRAME_GENERATOR"), Some("fsr"));
-        assert_eq!(val(&env, "LARP_FRAME_RATE"), Some("30"));
-        assert_eq!(val(&env, "LARP_DISPLAY_MODE"), None);
-    }
-
-    #[test]
-    fn padrao_without_framegen_and_fullscreen() {
-        let mut s = UserSettings::nosso_melhor_larp();
-        s.geracao_quadros = false;
-        s.fps = FpsCap::F60;
-        s.modo = WindowMode::TelaCheia;
-        let env = plan_env(Preset::Padrao, &s, Path::new("d"), &Escolha::default());
-        assert_eq!(val(&env, "LARP_FRAME_GENERATION"), None);
-        assert_eq!(val(&env, "LARP_FRAME_RATE"), Some("60"));
-        assert_eq!(val(&env, "LARP_DISPLAY_MODE"), Some("borderless"));
-    }
-
-    #[test]
-    fn series_x_is_factory() {
-        let mut s = UserSettings::nosso_melhor_larp();
-        s.modo = WindowMode::TelaCheia;
-        let env = plan_env(Preset::SeriesX, &s, Path::new("d"), &Escolha::default());
-        assert_eq!(val(&env, "LARP_FRAME_GENERATION"), None);
-        assert_eq!(val(&env, "LARP_FRAME_RATE"), None);
-        assert_eq!(val(&env, "LARP_DISPLAY_MODE"), Some("borderless"));
-        assert_eq!(val(&env, "LARP_DS_TRIGGERS"), Some("1"));
+        for k in ["LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_FRAME_RATE", "LARP_DISPLAY_MODE"] {
+            assert_eq!(val(&env, k), None, "{k}");
+        }
         let a = args(Preset::SeriesX, Path::new(r"C:\G"));
         assert_eq!(
             a,
             ["run", r"C:\G\game_scarlett_master.exe", "--execute", "--console", "series-x", "--", "-skipToIIS"]
                 .map(OsString::from)
         );
-        assert!(args(Preset::Padrao, Path::new(r"C:\G")).contains(&OsString::from("series-s")));
         assert!(args(Preset::SeriesS, Path::new(r"C:\G")).contains(&OsString::from("series-s")));
     }
 
     #[test]
     fn controls_go_to_env() {
         let c = Escolha { prompts: Some("playstation"), mouse_sens: Some(0.003) };
-        let env = plan_env(Preset::SeriesS, &UserSettings::nosso_melhor_larp(), Path::new("d"), &c);
+        let env = plan_env(Path::new("d"), &c);
         assert_eq!(val(&env, "LARP_PROMPTS"), Some("playstation"));
         assert_eq!(val(&env, "LARP_MOUSE_SENS"), Some("0.003"));
-        let none = plan_env(Preset::SeriesS, &UserSettings::nosso_melhor_larp(), Path::new("d"), &Escolha::default());
+        let none = plan_env(Path::new("d"), &Escolha::default());
         assert_eq!(val(&none, "LARP_PROMPTS"), None);
         assert_eq!(val(&none, "LARP_MOUSE_SENS"), None);
     }
@@ -158,7 +113,7 @@ mod tests {
     #[test]
     fn accented_data_dir_survives() {
         let dir = Path::new(r"C:\Users\João Silva\AppData\Local\revictory\data");
-        let env = plan_env(Preset::SeriesS, &UserSettings::nosso_melhor_larp(), dir, &Escolha::default());
+        let env = plan_env(dir, &Escolha::default());
         assert_eq!(val(&env, "LARP_DATA_DIR"), Some(r"C:\Users\João Silva\AppData\Local\revictory\data"));
     }
 

@@ -1,13 +1,14 @@
 //! Adaptadores das builds. Cada build fala com o Flamingo só pelos arquivos e scripts que documenta.
+//! O Flamingo só escolhe o console (Series S/X) e inicia: gráficos, FPS e modo de tela ficam no menu
+//! de cada jogo (F10; F1 na Bogdy). Ele grava só correções que o menu não mostra.
 
 pub mod bogdy;
-pub mod cnf;
 pub mod darner;
 pub mod larp;
 pub mod revictory;
 
 use crate::controller::Escolha;
-use crate::model::{Preset, UserSettings};
+use crate::model::Preset;
 use crate::session::SessionSummary;
 use larp::LarpInstall;
 use std::ffi::OsString;
@@ -25,17 +26,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Os botões de jogar que esse tipo de build tem.
+    /// Os botões de jogar: o mesmo para todas as builds.
     pub fn presets(self) -> &'static [Preset] {
-        match self {
-            Kind::Cnf => &[Preset::SeriesS, Preset::SeriesX],
-            _ => &[Preset::Padrao, Preset::SeriesS, Preset::SeriesX],
-        }
+        &[Preset::SeriesS, Preset::SeriesX]
     }
     /// Aviso mostrado na tela da build.
     pub fn aviso(self) -> Option<&'static str> {
         match self {
-            Kind::Cnf => Some(cnf::AVISO),
             Kind::Bogdy => Some(bogdy::AVISO),
             _ => None,
         }
@@ -153,29 +150,14 @@ impl Install {
             Install::Bogdy(b) => b.logs_dir(),
         }
     }
-    /// Grava o perfil escolhido e devolve como iniciar. `game` = pasta do jogo já validada.
-    pub fn prepare(&self, preset: Preset, s: &UserSettings, game: &Path, c: &Escolha) -> io::Result<LaunchSpec> {
+    /// Grava as correções da build e devolve como iniciar. `game` = pasta do jogo já validada.
+    pub fn prepare(&self, preset: Preset, game: &Path, c: &Escolha) -> io::Result<LaunchSpec> {
         match self {
-            Install::Larp(l) => {
-                l.apply(preset, s)?;
-                let (exe, args) = crate::launch::launch_command(&l.root, preset);
-                Ok(LaunchSpec {
-                    exe,
-                    args: args.into_iter().map(OsString::from).collect(),
-                    env: vec![],
-                    cwd: l.root.clone(),
-                    log: None,
-                })
-            }
-            Install::Cnf(l) => {
-                if preset == Preset::Padrao {
-                    return Err(io::Error::other(cnf::SO_CONSOLE));
+            Install::Larp(l) | Install::Cnf(l) => {
+                // A CNF não leva nem as correções: o options.ini dela recusa `frame_rate = default`.
+                if let Install::Larp(_) = self {
+                    l.apply()?;
                 }
-                let w = cnf::plan_writes(preset, s);
-                if !w.options.is_empty() {
-                    larp::write_with_backup(&l.options_path(), &w.options)?;
-                }
-                larp::write_with_backup(&l.settings_path(), &w.settings)?;
                 let (exe, args) = crate::launch::launch_command(&l.root, preset);
                 Ok(LaunchSpec {
                     exe,
@@ -186,29 +168,25 @@ impl Install {
                 })
             }
             Install::Bogdy(b) => {
-                b.apply(preset, s)?;
+                b.apply()?;
                 let (exe, args) = bogdy::launch_command(&b.root, preset, game);
                 Ok(LaunchSpec { exe, args, env: vec![], cwd: b.root.clone(), log: None })
             }
             Install::Darner(r) => Ok(LaunchSpec {
                 exe: r.root.join(darner::EXE),
-                args: darner::args(preset, s, game, c),
+                args: darner::args(preset, game, c),
                 env: vec![],
                 cwd: r.root.clone(),
                 // A saída de console do darner.exe (o log de verdade ele mesmo grava em logs\).
                 log: Some(r.logs_dir().join("flamingo-saida.txt")),
             }),
-            Install::Revictory(r) => {
-                // Mesmas chaves de settings.ini do larp (o ReVictory 3.x é baseado nele).
-                larp::write_with_backup(&r.settings_path(), &larp::plan_writes(preset, s).settings)?;
-                Ok(LaunchSpec {
-                    exe: r.root.join(revictory::EXE),
-                    args: revictory::args(preset, game),
-                    env: revictory::plan_env(preset, s, &r.data_dir(), c),
-                    cwd: r.root.clone(),
-                    log: Some(r.log_path()),
-                })
-            }
+            Install::Revictory(r) => Ok(LaunchSpec {
+                exe: r.root.join(revictory::EXE),
+                args: revictory::args(preset, game),
+                env: revictory::plan_env(&r.data_dir(), c),
+                cwd: r.root.clone(),
+                log: Some(r.log_path()),
+            }),
         }
     }
 }
@@ -259,8 +237,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let root = fake_larp(d.path());
         let i = Install::detect(Kind::Larp, &root).unwrap();
-        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), &d.path().join("game"), &Escolha::default()).unwrap();
-        let (exe, args) = crate::launch::launch_command(&root, Preset::Padrao);
+        let spec = i.prepare(Preset::SeriesS, &d.path().join("game"), &Escolha::default()).unwrap();
+        let (exe, args) = crate::launch::launch_command(&root, Preset::SeriesS);
         assert_eq!(spec.exe, exe);
         assert_eq!(spec.args, args.into_iter().map(OsString::from).collect::<Vec<_>>());
         assert!(spec.env.is_empty());
@@ -271,17 +249,15 @@ mod tests {
     }
 
     #[test]
-    fn revictory_prepare_creates_settings_and_logs_to_file() {
+    fn revictory_prepare_leaves_settings_to_the_game_and_logs_to_file() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("revictory-3.6");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join(revictory::EXE), "x").unwrap();
         let home = d.path().join("Local").join("revictory");
         let i = Install::Revictory(revictory::RevictoryInstall::detect_with_home(&root, home.clone()).unwrap());
-        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
-        let ini = std::fs::read_to_string(home.join("data/7952987A/settings.ini")).unwrap();
-        assert!(ini.contains("resolution = 1664x936"), "{ini}");
-        assert!(ini.contains("frame_generation = 2x"), "{ini}");
+        let spec = i.prepare(Preset::SeriesS, Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        assert!(!home.join("data/7952987A/settings.ini").exists());
         assert_eq!(spec.exe, root.join(revictory::EXE));
         assert_eq!(spec.cwd, root);
         assert_eq!(spec.log, Some(home.join("logs").join("launcher-output.txt")));
@@ -302,18 +278,27 @@ mod tests {
     }
 
     #[test]
-    fn cnf_refuses_padrao_and_leaves_options_alone() {
+    fn cnf_writes_nothing() {
         let d = tempfile::tempdir().unwrap();
         let i = fake_cnf(d.path());
         std::fs::write(i.root().join("options.ini"), "frame_rate = 60\n").unwrap();
+        let f10 = i.root().join("data/7952987A/settings.ini");
+        std::fs::create_dir_all(f10.parent().unwrap()).unwrap();
+        std::fs::write(&f10, "borderless = on\nframe_generation = 2x\n").unwrap();
         assert_eq!(i.version(), "1.2.3-amd.2");
-        let err = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new("g"), &Escolha::default()).unwrap_err();
-        assert_eq!(err.to_string(), cnf::SO_CONSOLE);
-        let spec = i.prepare(Preset::SeriesS, &UserSettings::nosso_melhor_larp(), Path::new("g"), &Escolha::default()).unwrap();
+        let spec = i.prepare(Preset::SeriesS, Path::new("g"), &Escolha::default()).unwrap();
         assert_eq!(spec.args.last(), Some(&OsString::from("-SeriesS")));
         assert_eq!(std::fs::read_to_string(i.root().join("options.ini")).unwrap(), "frame_rate = 60\n");
+        assert_eq!(std::fs::read_to_string(&f10).unwrap(), "borderless = on\nframe_generation = 2x\n");
         assert!(!i.root().join("options.ini.flamingo-backup").exists());
-        assert_eq!(i.presets(), &[Preset::SeriesS, Preset::SeriesX]);
+        assert_eq!(i.kind().aviso(), None);
+    }
+
+    #[test]
+    fn every_build_has_only_the_console_buttons() {
+        for k in [Kind::Larp, Kind::Cnf, Kind::Revictory, Kind::Darner, Kind::Bogdy] {
+            assert_eq!(k.presets(), &[Preset::SeriesS, Preset::SeriesX], "{k:?}");
+        }
     }
 
     #[test]
@@ -324,9 +309,9 @@ mod tests {
         std::fs::write(root.join(darner::EXE), "x").unwrap();
         let home = d.path().join("darner-home");
         let i = Install::Darner(darner::DarnerInstall::detect_with_home(&root, home.clone()).unwrap());
-        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        let spec = i.prepare(Preset::SeriesX, Path::new(r"C:\G"), &Escolha::default()).unwrap();
         assert_eq!(spec.exe, root.join(darner::EXE));
-        assert_eq!(spec.args, darner::args(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()));
+        assert_eq!(spec.args, darner::args(Preset::SeriesX, Path::new(r"C:\G"), &Escolha::default()));
         assert_eq!(spec.log, Some(home.join("logs").join("flamingo-saida.txt")));
         assert!(!home.join("darner-settings.txt").exists());
         assert_eq!(i.logs_dir(), home.join("logs"));
@@ -338,7 +323,7 @@ mod tests {
     }
 
     #[test]
-    fn bogdy_prepare_writes_settings_and_uses_the_script() {
+    fn bogdy_prepare_fixes_the_first_settings_and_uses_the_script() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("bogdy-1.3.0");
         std::fs::create_dir_all(root.join("scripts")).unwrap();
@@ -347,14 +332,13 @@ mod tests {
         assert!(Install::detect(Kind::Bogdy, &root).is_some());
         let home = d.path().join("VIctoryBogdy");
         let i = Install::Bogdy(bogdy::BogdyInstall::detect_with_home(&root, home.clone()).unwrap());
-        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
-        assert_eq!(spec.exe, bogdy::launch_command(&root, Preset::Padrao, Path::new(r"C:\G")).0);
+        let spec = i.prepare(Preset::SeriesS, Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        assert_eq!(spec.exe, bogdy::launch_command(&root, Preset::SeriesS, Path::new(r"C:\G")).0);
         assert_eq!(spec.log, None);
         let ini = std::fs::read_to_string(home.join("data/7952987A/settings.ini")).unwrap();
-        assert!(ini.contains("resolution = 1664x936"), "{ini}");
+        assert!(ini.contains("resolution = default"), "{ini}");
         assert_eq!(i.saves_dir(), home.join("data/7952987A/saves"));
         assert_eq!(i.logs_dir(), home.join("amd-preload-v1/logs"));
-        assert_eq!(i.presets(), &[Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
         assert!(i.kind().aviso().is_some());
         assert!(!i.shaders_prontos());
         std::fs::create_dir_all(home.join("bogdy-cache/pipelines")).unwrap();

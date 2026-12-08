@@ -1,9 +1,10 @@
 //! Victory Bogdy (ByBogdy/victory-bogdy), V1.3+: zip com `victory-amd.exe` e `scripts\PLAY_AMD.ps1`.
 //! O Flamingo inicia pelo script do autor (ele monta as variáveis `BOGDY_*` e o orçamento de memória
-//! da placa) e só grava o nosso perfil no `settings.ini` que o menu F1 do jogo também usa.
+//! da placa). As configurações ficam no menu F1 do jogo; o Flamingo só corrige o `settings.ini` de
+//! fábrica na primeira partida.
 //! Dados, saves, cache e logs ficam em `%LOCALAPPDATA%\VIctoryBogdy` (os mesmos do launcher dele).
 
-use crate::model::{FpsCap, Preset, UserSettings, WindowMode};
+use crate::model::Preset;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -63,18 +64,23 @@ impl BogdyInstall {
         name.strip_prefix("bogdy-").filter(|v| !v.is_empty()).unwrap_or("?").to_owned()
     }
 
-    /// Grava o perfil no settings.ini. Sem o arquivo ainda, começa pelo de fábrica da versão (com os
-    /// comentários que o menu F1 mantém), como o script do autor faria na primeira partida.
-    pub fn apply(&self, preset: Preset, s: &UserSettings) -> io::Result<()> {
+    /// Só na primeira partida (sem settings.ini ainda): começa pelo de fábrica da versão (com os
+    /// comentários que o menu do jogo mantém), como o script do autor faria, mais as correções de
+    /// [`PRIMEIRA_PARTIDA`]. Depois disso o arquivo é do jogo: o que mudar no menu fica.
+    pub fn apply(&self) -> io::Result<()> {
         let path = self.settings_path();
+        if path.exists() {
+            return Ok(());
+        }
         let fabrica = self.root.join("scripts").join("default-settings.ini");
-        if !path.exists() && fabrica.is_file() {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        if fabrica.is_file() {
             std::fs::copy(&fabrica, &path)?;
         }
-        crate::builds::larp::write_with_backup(&path, &plan_settings(preset, s))
+        let pares: Vec<(String, String)> = PRIMEIRA_PARTIDA.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+        crate::builds::larp::write_with_backup(&path, &pares)
     }
 }
 
@@ -83,7 +89,6 @@ pub fn script(root: &Path) -> PathBuf {
 }
 
 /// `powershell … -File scripts\PLAY_AMD.ps1 -GameDirectory <jogo> -Console series-s|series-x`.
-/// Padrão e Series S usam o perfil Series S, como nas outras builds.
 pub fn launch_command(root: &Path, preset: Preset, game: &Path) -> (PathBuf, Vec<std::ffi::OsString>) {
     let console = if preset == Preset::SeriesX { "series-x" } else { "series-s" };
     let mut args: Vec<std::ffi::OsString> =
@@ -96,44 +101,22 @@ pub fn launch_command(root: &Path, preset: Preset, game: &Path) -> (PathBuf, Vec
     (crate::launch::system_path("powershell.exe"), args)
 }
 
-/// O settings.ini da Bogdy tem as chaves gráficas do larp, mais as dele (picture_mode, display_mode,
-/// frame_rate, upscaler…). Padrão: o nosso melhor; Series S/X: tudo de fábrica do jogo — inclusive
-/// o FSR 4 com geração 4x do arquivo de fábrica da Bogdy, que só as RX 9000 rodam.
-pub fn plan_settings(preset: Preset, s: &UserSettings) -> Vec<(String, String)> {
-    let larp = crate::builds::larp::plan_writes(preset, s).settings;
-    let mut w: Vec<(String, String)> = larp.into_iter().filter(|(k, _)| k != "borderless").collect();
-    let mut set = |k: &str, v: &str| w.push((k.to_owned(), v.to_owned()));
-    // O console vem do botão escolhido (o picture_mode do F1 passaria por cima dele).
-    set("picture_mode", "default");
-    set("display_mode", if s.modo == WindowMode::TelaCheia { "borderless" } else { "windowed" });
-    if preset != Preset::Padrao {
-        for k in ["frame_rate", "upscaler", "fsr_version", "frame_generator"] {
-            set(k, "default");
-        }
-        return w;
-    }
-    set(
-        "frame_rate",
-        match s.fps {
-            FpsCap::F30 => "30",
-            FpsCap::F40 => "40",
-            FpsCap::F60 => "60",
-        },
-    );
-    set("upscaler", "fsr");
-    // Automático: FSR 4 onde a placa tem, senão 3.1.
-    set("fsr_version", "default");
-    set("frame_generator", "fsr");
-    w
-}
+/// O arquivo de fábrica da Bogdy vem com 1440p e FSR 4 com geração 4x, que só as RX 9000 rodam:
+/// na primeira partida isso volta ao de fábrica do jogo (o console do botão escolhido). O
+/// `picture_mode` do menu passaria por cima do console do botão, então também começa em `default`.
+pub const PRIMEIRA_PARTIDA: &[(&str, &str)] = &[
+    ("picture_mode", "default"),
+    ("resolution", "default"),
+    ("frame_rate", "default"),
+    ("upscaler", "default"),
+    ("fsr_version", "default"),
+    ("frame_generation", "default"),
+    ("frame_generator", "default"),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn val<'a>(w: &'a [(String, String)], k: &str) -> Option<&'a str> {
-        w.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
-    }
 
     fn fake(d: &Path) -> BogdyInstall {
         let root = d.join("bogdy-1.3.0");
@@ -165,32 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn padrao_is_our_best_with_fsr_auto() {
-        let w = plan_settings(Preset::Padrao, &UserSettings::nosso_melhor_larp());
-        assert_eq!(val(&w, "resolution"), Some("1664x936"));
-        assert_eq!(val(&w, "frame_rate"), Some("30"));
-        assert_eq!(val(&w, "frame_generation"), Some("2x"));
-        assert_eq!(val(&w, "frame_generator"), Some("fsr"));
-        assert_eq!(val(&w, "upscaler"), Some("fsr"));
-        assert_eq!(val(&w, "fsr_version"), Some("default"));
-        assert_eq!(val(&w, "picture_mode"), Some("default"));
-        assert_eq!(val(&w, "display_mode"), Some("windowed"));
-        assert_eq!(val(&w, "borderless"), None);
-    }
-
-    #[test]
-    fn series_x_undoes_the_factory_fsr4() {
-        let mut s = UserSettings::nosso_melhor_larp();
-        s.modo = WindowMode::TelaCheia;
-        let w = plan_settings(Preset::SeriesX, &s);
-        for k in ["resolution", "frame_generation", "frame_rate", "upscaler", "fsr_version", "frame_generator"] {
-            assert_eq!(val(&w, k), Some("default"), "{k}");
-        }
-        assert_eq!(val(&w, "display_mode"), Some("borderless"));
-    }
-
-    #[test]
-    fn apply_starts_from_factory_file_and_keeps_comments() {
+    fn first_start_undoes_the_factory_fsr4_then_the_menu_rules() {
         let d = tempfile::tempdir().unwrap();
         let b = fake(d.path());
         std::fs::write(
@@ -198,17 +156,18 @@ mod tests {
             "; comentario\n[picture]\nresolution = 2560x1440\nfsr_version = 4\nframe_generation = 4x\nexposure = 0.0\n",
         )
         .unwrap();
-        b.apply(Preset::Padrao, &UserSettings::nosso_melhor_larp()).unwrap();
+        b.apply().unwrap();
         let ini = std::fs::read_to_string(b.settings_path()).unwrap();
         assert!(ini.contains("; comentario"), "{ini}");
-        assert!(ini.contains("resolution = 1664x936"), "{ini}");
-        assert!(ini.contains("fsr_version = default"), "{ini}");
-        assert!(ini.contains("frame_generation = 2x"), "{ini}");
         assert!(ini.contains("exposure = 0.0"), "{ini}");
-        // Já existindo, o de fábrica não volta por cima.
-        std::fs::write(b.settings_path(), "exposure = 1.5\n").unwrap();
-        b.apply(Preset::Padrao, &UserSettings::nosso_melhor_larp()).unwrap();
-        assert!(std::fs::read_to_string(b.settings_path()).unwrap().contains("exposure = 1.5"));
+        for k in ["resolution", "fsr_version", "frame_generation", "picture_mode"] {
+            assert!(ini.contains(&format!("{k} = default")), "{k}: {ini}");
+        }
+        // Depois o arquivo é do jogo: o que o menu gravou fica.
+        let menu = "frame_generation = 2x\nexposure = 1.5\n";
+        std::fs::write(b.settings_path(), menu).unwrap();
+        b.apply().unwrap();
+        assert_eq!(std::fs::read_to_string(b.settings_path()).unwrap(), menu);
     }
 
     #[test]
@@ -221,7 +180,7 @@ mod tests {
         let i = args.iter().position(|a| a == "-File").unwrap();
         assert_eq!(PathBuf::from(&args[i + 1]), script(&b.root));
         assert_eq!(&args[i + 2..], ["-GameDirectory", r"C:\Jogo GTA", "-Console", "series-x"]);
-        let (_, s) = launch_command(&b.root, Preset::Padrao, Path::new("g"));
+        let (_, s) = launch_command(&b.root, Preset::SeriesS, Path::new("g"));
         assert_eq!(s.last().unwrap(), "series-s");
     }
 

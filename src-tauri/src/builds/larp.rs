@@ -193,145 +193,20 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Perfis e níveis -> options.ini e data\7952987A\settings.ini
+// options.ini: só as correções que o F10 não mostra. O settings.ini é do jogo (F10): não mexemos.
 // ---------------------------------------------------------------------------------------------
 
 use crate::ini::IniFile;
-use crate::model::{FpsCap, FsrQuality, Level5, Preset, Resolution, Textures, UserSettings, WindowMode};
 
-/// Correções de estabilidade aplicadas em todos os perfis (placas AMD): o XeSS vem ligado de
-/// fábrica e falha nelas, cortando o fps pela metade.
+/// Correções de estabilidade (placas AMD): o XeSS vem ligado de fábrica e falha nelas, cortando o
+/// fps pela metade.
 pub const STABILITY_FIXES: &[(&str, &str)] = &[("xess_fg", "off")];
 
-const GRAPHICS_KEYS: &[&str] = &[
-    "reflection_quality",
-    "volumetrics_quality",
-    "water_quality",
-    "lighting_quality",
-    "particle_quality",
-    "global_illumination_quality",
-    "tree_quality",
-    "decal_quality",
-    "mirror_quality",
-    "hair_simulation_quality",
-];
-const SHADOW_KEYS: &[&str] = &[
-    "directional_shadow_quality",
-    "local_shadow_quality",
-    "shadow_soft_shadows",
-    "rt_directional_shadows",
-    "rt_local_shadows",
-];
-const SHADOW_EXTRA_KEYS: &[&str] = &["shadow_particle_shadows", "rt_dynamic_shadows", "rt_lod_light_shadows"];
-
-#[derive(Debug, Default, PartialEq)]
-pub struct Writes {
-    pub options: Vec<(String, String)>,
-    pub settings: Vec<(String, String)>,
-}
-
-impl Writes {
-    pub fn setting(&self, key: &str) -> Option<&str> {
-        self.settings.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-    }
-    pub fn option(&self, key: &str) -> Option<&str> {
-        self.options.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-    }
-}
-
-/// O que gravar para um perfil. Função pura: não toca em arquivo.
-pub fn plan_writes(preset: Preset, s: &UserSettings) -> Writes {
-    let mut w = Writes::default();
-    let mut opt = |k: &str, v: &str| w.options.push((k.to_owned(), v.to_owned()));
-    for (k, v) in STABILITY_FIXES {
-        opt(k, v);
-    }
-    opt("darner_mouse", "on");
-    opt(
-        "frame_rate",
-        match (preset, s.fps) {
-            (Preset::Padrao, FpsCap::F30) => "30",
-            (Preset::Padrao, FpsCap::F40) => "40",
-            (Preset::Padrao, FpsCap::F60) => "60",
-            _ => "default",
-        },
-    );
-
-    let mut set = |k: &str, v: &str| w.settings.push((k.to_owned(), v.to_owned()));
-    // "Janela" = como testamos (o jogo decide); só "Tela cheia" liga o modo sem borda.
-    set("borderless", if s.modo == WindowMode::TelaCheia { "on" } else { "default" });
-
-    if preset != Preset::Padrao {
-        // Series S / X: o jogo como vem de fábrica, só com conforto (modo) e as correções acima.
-        for k in ["resolution", "upscaler_mode", "frame_generation", "antilag2", "texture_detail"] {
-            set(k, "default");
-        }
-        for k in GRAPHICS_KEYS.iter().chain(SHADOW_KEYS).chain(SHADOW_EXTRA_KEYS) {
-            set(k, "default");
-        }
-        for k in ["lod_scale", "grass_lod", "small_cull_threshold"] {
-            set(k, "default");
-        }
-        return w;
-    }
-
-    set(
-        "resolution",
-        match s.resolucao {
-            Resolution::P720 => "1280x720",
-            Resolution::P936 => "1664x936",
-            Resolution::P1080 => "1920x1080",
-            Resolution::P1440 => "2560x1440",
-        },
-    );
-    set(
-        "upscaler_mode",
-        match s.fsr {
-            FsrQuality::Automatico => "default",
-            FsrQuality::DesempenhoMaximo => "ultra performance",
-            FsrQuality::Desempenho => "performance",
-            FsrQuality::Equilibrado => "balanced",
-            FsrQuality::Qualidade => "quality",
-        },
-    );
-    set("frame_generation", if s.geracao_quadros { "2x" } else { "off" });
-    set("antilag2", "on");
-    set(
-        "texture_detail",
-        match s.texturas {
-            Textures::Alto => "default",
-            Textures::Medio => "1 level down",
-            Textures::Baixo => "2 levels down",
-        },
-    );
-
-    let (quality, lod, grass, cull) = match s.graficos {
-        Level5::MuitoBaixo => ("low", "0.5", "0.5", "2"),
-        Level5::Baixo => ("low", "0.75", "0.75", "default"),
-        Level5::Medio => ("default", "default", "default", "default"),
-        Level5::Alto => ("high", "1.5", "1", "default"),
-        Level5::MuitoAlto => ("ultra", "2", "1.5", "default"),
-    };
-    for k in GRAPHICS_KEYS {
-        set(k, quality);
-    }
-    set("lod_scale", lod);
-    set("grass_lod", grass);
-    set("small_cull_threshold", cull);
-
-    let shadow = match s.sombras {
-        Level5::MuitoBaixo | Level5::Baixo => "low",
-        Level5::Medio => "default",
-        Level5::Alto => "high",
-        Level5::MuitoAlto => "ultra",
-    };
-    for k in SHADOW_KEYS {
-        set(k, shadow);
-    }
-    let extra = if s.sombras == Level5::MuitoBaixo { "off" } else { "default" };
-    for k in SHADOW_EXTRA_KEYS {
-        set(k, extra);
-    }
+/// O que vai no options.ini antes de cada partida. O limite de FPS fica com o F10 (`default`).
+pub fn plan_options() -> Vec<(String, String)> {
+    let mut w: Vec<(String, String)> = STABILITY_FIXES.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+    w.push(("darner_mouse".to_owned(), "on".to_owned()));
+    w.push(("frame_rate".to_owned(), "default".to_owned()));
     w
 }
 
@@ -339,15 +214,10 @@ impl LarpInstall {
     pub fn options_path(&self) -> PathBuf {
         self.root.join("options.ini")
     }
-    pub fn settings_path(&self) -> PathBuf {
-        self.root.join("data").join("7952987A").join("settings.ini")
-    }
 
-    /// Grava o perfil. Antes da primeira gravação guarda `*.flamingo-backup` (uma vez só).
-    pub fn apply(&self, preset: Preset, s: &UserSettings) -> io::Result<()> {
-        let w = plan_writes(preset, s);
-        write_with_backup(&self.options_path(), &w.options)?;
-        write_with_backup(&self.settings_path(), &w.settings)
+    /// Grava as correções. Antes da primeira gravação guarda `options.ini.flamingo-backup`.
+    pub fn apply(&self) -> io::Result<()> {
+        write_with_backup(&self.options_path(), &plan_options())
     }
 }
 
@@ -361,7 +231,7 @@ pub(crate) fn write_with_backup(path: &Path, pairs: &[(String, String)]) -> io::
         }
         IniFile::load(path)?
     } else {
-        // Primeira partida de uma build nova: o jogo ainda não criou o settings.ini.
+        // Primeira partida de uma build nova: o jogo ainda não criou o arquivo.
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -374,114 +244,42 @@ pub(crate) fn write_with_backup(path: &Path, pairs: &[(String, String)]) -> io::
 }
 
 #[cfg(test)]
-mod preset_tests {
+mod options_tests {
     use super::*;
 
-    fn padrao() -> Writes {
-        plan_writes(Preset::Padrao, &UserSettings::nosso_melhor_larp())
+    fn opt<'a>(w: &'a [(String, String)], k: &str) -> Option<&'a str> {
+        w.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
     }
 
     #[test]
-    fn padrao_matches_tested_files() {
-        let w = padrao();
-        assert_eq!(w.setting("resolution"), Some("1664x936"));
-        assert_eq!(w.setting("frame_generation"), Some("2x"));
-        assert_eq!(w.setting("antilag2"), Some("on"));
-        assert_eq!(w.setting("upscaler_mode"), Some("default"));
-        assert_eq!(w.setting("texture_detail"), Some("default"));
-        assert_eq!(w.setting("borderless"), Some("default"));
-        for k in GRAPHICS_KEYS.iter().chain(SHADOW_KEYS).chain(SHADOW_EXTRA_KEYS) {
-            assert_eq!(w.setting(k), Some("default"), "{k}");
-        }
-        for k in ["lod_scale", "grass_lod", "small_cull_threshold"] {
-            assert_eq!(w.setting(k), Some("default"), "{k}");
-        }
-        assert_eq!(w.option("frame_rate"), Some("30"));
-        assert_eq!(w.option("xess_fg"), Some("off"));
-        assert_eq!(w.option("darner_mouse"), Some("on"));
+    fn only_fixes_and_fps_left_to_f10() {
+        let w = plan_options();
+        assert_eq!(opt(&w, "xess_fg"), Some("off"));
+        assert_eq!(opt(&w, "darner_mouse"), Some("on"));
+        assert_eq!(opt(&w, "frame_rate"), Some("default"));
+        assert_eq!(w.len(), 3);
     }
 
     #[test]
-    fn series_s_is_factory_but_keeps_fixes() {
-        let w = plan_writes(Preset::SeriesS, &UserSettings::nosso_melhor_larp());
-        assert_eq!(w.option("frame_rate"), Some("default"));
-        assert_eq!(w.option("xess_fg"), Some("off"));
-        assert_eq!(w.setting("resolution"), Some("default"));
-        assert_eq!(w.setting("frame_generation"), Some("default"));
-        assert_eq!(w.setting("upscaler_mode"), Some("default"));
-        assert_eq!(w.setting("antilag2"), Some("default"));
-        assert_eq!(w.setting("borderless"), Some("default"));
-    }
-
-    #[test]
-    fn muito_baixo_graphics() {
-        let s = UserSettings { graficos: Level5::MuitoBaixo, ..UserSettings::nosso_melhor_larp() };
-        let w = plan_writes(Preset::Padrao, &s);
-        assert_eq!(w.setting("lod_scale"), Some("0.5"));
-        assert_eq!(w.setting("grass_lod"), Some("0.5"));
-        assert_eq!(w.setting("small_cull_threshold"), Some("2"));
-        assert_eq!(w.setting("mirror_quality"), Some("low"));
-    }
-
-    #[test]
-    fn muito_alto_shadows_and_other_levels() {
-        let s = UserSettings {
-            sombras: Level5::MuitoBaixo,
-            graficos: Level5::MuitoAlto,
-            texturas: Textures::Baixo,
-            resolucao: Resolution::P1440,
-            fsr: FsrQuality::Qualidade,
-            fps: FpsCap::F60,
-            geracao_quadros: false,
-            modo: WindowMode::TelaCheia,
-            ..UserSettings::nosso_melhor_larp()
-        };
-        let w = plan_writes(Preset::Padrao, &s);
-        assert_eq!(w.setting("directional_shadow_quality"), Some("low"));
-        assert_eq!(w.setting("rt_dynamic_shadows"), Some("off"));
-        assert_eq!(w.setting("water_quality"), Some("ultra"));
-        assert_eq!(w.setting("lod_scale"), Some("2"));
-        assert_eq!(w.setting("texture_detail"), Some("2 levels down"));
-        assert_eq!(w.setting("resolution"), Some("2560x1440"));
-        assert_eq!(w.setting("upscaler_mode"), Some("quality"));
-        assert_eq!(w.setting("frame_generation"), Some("off"));
-        assert_eq!(w.setting("borderless"), Some("on"));
-        assert_eq!(w.option("frame_rate"), Some("60"));
-    }
-
-    #[test]
-    fn apply_backs_up_once() {
+    fn apply_backs_up_once_and_never_touches_the_f10_settings() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path().join("larp-amd-4.5.1");
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("data").join("7952987A")).unwrap();
         std::fs::write(root.join("bin").join("larp.exe"), "x").unwrap();
         std::fs::write(root.join("bin").join("launch.ps1"), "x").unwrap();
-        std::fs::write(root.join("options.ini"), "; c\r\nframe_rate = default\r\nxess_fg = 2\r\n").unwrap();
-        std::fs::write(root.join("data/7952987A/settings.ini"), "resolution = default\n").unwrap();
+        std::fs::write(root.join("options.ini"), "; c\r\nframe_rate = 30\r\nxess_fg = 2\r\n").unwrap();
+        let f10 = "borderless = on\nframe_generation = 2x\n";
+        std::fs::write(root.join("data/7952987A/settings.ini"), f10).unwrap();
         let l = LarpInstall::detect(&root).unwrap();
-        l.apply(Preset::Padrao, &UserSettings::nosso_melhor_larp()).unwrap();
-        l.apply(Preset::SeriesX, &UserSettings::nosso_melhor_larp()).unwrap();
+        l.apply().unwrap();
+        l.apply().unwrap();
         let backup = std::fs::read_to_string(root.join("options.ini.flamingo-backup")).unwrap();
-        assert_eq!(backup, "; c\r\nframe_rate = default\r\nxess_fg = 2\r\n");
+        assert_eq!(backup, "; c\r\nframe_rate = 30\r\nxess_fg = 2\r\n");
         let opts = IniFile::load(&l.options_path()).unwrap();
         assert_eq!(opts.get("xess_fg").as_deref(), Some("off"));
-        let set = IniFile::load(&l.settings_path()).unwrap();
-        assert_eq!(set.get("resolution").as_deref(), Some("default"));
-        assert!(root.join("data/7952987A/settings.ini.flamingo-backup").exists());
-    }
-
-    #[test]
-    fn apply_creates_missing_settings_file() {
-        let d = tempfile::tempdir().unwrap();
-        let root = d.path().join("larp-amd-new");
-        std::fs::create_dir_all(root.join("bin")).unwrap();
-        std::fs::write(root.join("bin").join("larp.exe"), "x").unwrap();
-        std::fs::write(root.join("bin").join("launch.ps1"), "x").unwrap();
-        std::fs::write(root.join("options.ini"), "frame_rate = default\n").unwrap();
-        let l = LarpInstall::detect(&root).unwrap();
-        l.apply(Preset::Padrao, &UserSettings::nosso_melhor_larp()).unwrap();
-        let set = IniFile::load(&l.settings_path()).unwrap();
-        assert_eq!(set.get("resolution").as_deref(), Some("1664x936"));
+        assert_eq!(opts.get("frame_rate").as_deref(), Some("default"));
+        assert_eq!(std::fs::read_to_string(root.join("data/7952987A/settings.ini")).unwrap(), f10);
+        assert!(!root.join("data/7952987A/settings.ini.flamingo-backup").exists());
     }
 }

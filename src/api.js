@@ -6,9 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 export const getState = () => invoke('get_state');
 export const adoptExisting = () => invoke('adopt_existing');
 export const setGameDir = (path) => invoke('set_game_dir', { path });
-export const saveSettings = (id, settings) => invoke('save_settings', { id, settings });
-export const resetSettings = (id) => invoke('reset_settings', { id });
-/** preset: 'padrao' | 'series_s' | 'series_x' */
+/** preset: 'series_s' | 'series_x' */
 export const play = (id, preset) => invoke('play', { id, preset });
 /** kind: 'jogo' | 'logs' | 'build' */
 export const openPath = (kind, id) => invoke('open_path', { kind, id });

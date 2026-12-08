@@ -182,7 +182,7 @@ async fn play(window: tauri::WebviewWindow, id: String, preset: Preset) -> Resul
         return Err("Espere a instalação terminar.".into());
     }
     let dir = config::config_dir();
-    let (install, settings) = app::build_install(&dir, &id).ok_or("Essa build não está instalada.")?;
+    let (install, _) = app::build_install(&dir, &id).ok_or("Essa build não está instalada.")?;
     let cfg = config::Config::load(&dir);
     // Só consulta o controle se a escolha depender dele (Automático), e só para builds que usam.
     let conectado = match (cfg.controles.icones, install.kind()) {
@@ -193,7 +193,7 @@ async fn play(window: tauri::WebviewWindow, id: String, preset: Preset) -> Resul
     };
     let escolha = controller::escolha(&cfg.controles, conectado);
     let (mut child, log) =
-        launch::play(&install, preset, &settings, cfg.game_dir.as_deref(), &escolha, &launch::game_running)
+        launch::play(&install, preset, cfg.game_dir.as_deref(), &escolha, &launch::game_running)
             .map_err(|e| e.to_string())?;
     let pid = child.id();
     // A janela some enquanto o jogo roda (não gasta placa de vídeo nem processador) e volta depois.

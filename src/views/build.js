@@ -1,16 +1,16 @@
 import { icon, sceneSvg } from './art.js';
-import { DARNER_PRESET, DARNER_PRESET_HINT, esc, FPS, LEVEL5, minutesLabel, RESOLUTION, usesOurPadrao } from '../labels.js';
+import { esc, minutesLabel } from '../labels.js';
 import { wirePlayButton } from '../anim.js';
+
+/** Onde fica o menu de configurações de cada build. */
+const MENU = { 'larp-amd': 'aperte F10', cnf: 'aperte F10', revictory: 'aperte F10', bogdy: 'aperte F1', darner: 'no menu do Darner' };
 
 /**
  * Tela da build. `onPlay(preset)` devolve uma Promise (resolve = jogo iniciando, rejeita = mensagem).
- * `onOpenSettings()` abre Configurações; `onOpenPath(kind)` abre 'jogo' ou 'logs' no Explorer.
+ * `onOpenPath(kind)` abre 'jogo' ou 'logs' no Explorer. As configurações ficam no menu do jogo.
  */
-export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPath, onInstall, onCanal, onResetShaders, installing = null }) {
+export function renderBuild(el, card, system, { onPlay, onOpenPath, onInstall, onCanal, onResetShaders, installing = null }) {
   const mine = installing === card.id;
-  const st = card.settings;
-  const amd = system.gpu_vendor === 'amd';
-  const geracao = !amd ? 'Só em placas AMD' : st.geracao_quadros ? 'Ligada (2x)' : 'Desligada';
   const ses = card.ultima_sessao;
   const hasSession = ses.fps_real != null || ses.minutos != null;
   const fps =
@@ -85,7 +85,7 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
         ${progressBar()}
         <div class="panel">
           <h2 class="panel-title">Depois de instalar</h2>
-          <p class="empty">Os botões de jogar aparecem aqui, já com as nossas melhores configurações. A primeira partida prepara os gráficos (shaders) e pode levar até 45 min.</p>
+          <p class="empty">Os botões de jogar aparecem aqui. A primeira partida prepara os gráficos (shaders) e pode levar até 45 min.</p>
         </div>
       </div>`;
   }
@@ -133,30 +133,15 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
 
   function playColumn() {
     const can = card.instalada && installing == null ? '' : 'disabled';
-    const darner = card.id === 'darner';
     const SUB = {
-      series_s: ['Series S', 'como no console'],
+      series_s: ['Series S', 'mais leve, como no console'],
       series_x: ['Series X', 'mais bonito, mais pesado'],
     };
-    const hasPadrao = card.presets.includes('padrao');
-    const main = hasPadrao ? 'padrao' : card.presets[0];
-    const mainText = !hasPadrao ? `Jogar · ${SUB[main][0]}` : darner ? 'Jogar · Predefinição do Darner' : 'Jogar · Padrão';
-    const mainHint = !hasPadrao
-      ? 'Como no console, de fábrica'
-      : darner
-        ? `${DARNER_PRESET[st.predefinicao_darner]}: ${DARNER_PRESET_HINT[st.predefinicao_darner]}`
-        : 'Nossas melhores configurações testadas';
+    const main = card.presets[0];
+    const mainText = `Jogar · ${SUB[main][0]}`;
+    const mainHint = SUB[main][1];
     const subs = card.presets.filter((p) => p !== main);
-    const summary = usesOurPadrao(card.id)
-      ? `<dl class="kv">
-            <dt>Gráficos</dt><dd>${LEVEL5[st.graficos]}</dd>
-            <dt>Resolução</dt><dd>${RESOLUTION[st.resolucao]}</dd>
-            <dt>Limite de FPS</dt><dd>${FPS[st.fps]}</dd>
-            <dt>Geração de quadros</dt><dd>${geracao}</dd>
-          </dl>`
-      : darner
-        ? `<dl class="kv"><dt>Predefinição</dt><dd>${DARNER_PRESET[st.predefinicao_darner]}</dd></dl>`
-        : '<p class="empty">Gráficos de fábrica do console escolhido.</p>';
+    const menu = MENU[card.id] ?? 'no menu do jogo';
     return `<div class="col-play">
         ${canalSwitch()}
         ${card.aviso ? `<p class="build-warn">${esc(card.aviso)}</p>` : ''}
@@ -179,14 +164,12 @@ export function renderBuild(el, card, system, { onPlay, onOpenSettings, onOpenPa
         }
 
         <div class="panel">
-          <h2 class="panel-title">Vai iniciar com</h2>
-          ${summary}
-          <button class="link" data-action="settings">Alterar em Configurações</button>
+          <h2 class="panel-title">Configurações</h2>
+          <p class="empty">Gráficos, FPS e tela: ${esc(menu)}, com o jogo aberto. O que você mudar lá fica guardado.</p>
         </div>
       </div>`;
   }
 
-  el.querySelector('[data-action="settings"]')?.addEventListener('click', onOpenSettings);
   el.querySelectorAll('[data-install]').forEach((b) =>
     b.addEventListener('click', async () => {
       el.querySelectorAll('[data-install]').forEach((x) => (x.disabled = true));

@@ -2,8 +2,8 @@ import { flamingoSvg, icon } from './art.js';
 import { BUILD_HINT, esc, shortHardware } from '../labels.js';
 
 /**
- * Barra lateral. `active` = { kind: 'build' | 'settings', id }.
- * `onSelect({ kind, id })` é chamado ao clicar numa build ou em Configurações.
+ * Barra lateral. `active` = { kind: 'build' | 'controls' | 'saves' | 'updates', id }.
+ * `onSelect({ kind, id })` é chamado ao clicar numa build ou num item do menu.
  */
 export function renderSidebar(el, state, onSelect, active) {
   const builds = state.builds
@@ -36,7 +36,6 @@ export function renderSidebar(el, state, onSelect, active) {
       ${builds || '<p class="nav-empty">Nenhuma build instalada</p>'}
     </div>
     <nav class="nav-group nav-links">
-      <button class="nav-item${active.kind === 'settings' ? ' is-active' : ''}" data-kind="settings" ${state.builds.some((b) => b.instalada) ? '' : 'disabled'}>${icon('config')}<span>Configurações</span></button>
       <button class="nav-item${active.kind === 'controls' ? ' is-active' : ''}" data-kind="controls">${icon('controle')}<span>Controles</span></button>
       <button class="nav-item${active.kind === 'saves' ? ' is-active' : ''}" data-kind="saves">${icon('saves')}<span>Saves</span></button>
       <button class="nav-item${active.kind === 'updates' ? ' is-active' : ''}" data-kind="updates">${icon('atualizacoes')}<span>Atualizações</span>${

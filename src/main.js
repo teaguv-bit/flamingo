@@ -9,7 +9,6 @@ import * as api from './api.js';
 import { gsap } from 'gsap';
 import { renderSidebar } from './views/sidebar.js';
 import { renderBuild } from './views/build.js';
-import { renderSettings } from './views/settings.js';
 import { renderFirstRun } from './views/firstrun.js';
 import { renderUpdates } from './views/updates.js';
 import { renderSaves } from './views/saves.js';
@@ -72,23 +71,6 @@ function drawMain() {
     drawUpdates();
     return;
   }
-  if (active.kind === 'settings' && card && card.instalada) {
-    renderSettings(mainEl, card, state.system, {
-      onChange: (settings) => saveSettings(card, settings),
-      onReset: async () => {
-        try {
-          const best = await api.resetSettings(card.id);
-          card.settings = best;
-          showToast('Voltamos ao nosso melhor', 'info', 2500);
-          return best;
-        } catch (e) {
-          showToast(String(e), 'error');
-          return null;
-        }
-      },
-    });
-    return;
-  }
   if (!card) {
     mainEl.innerHTML = `<section class="page"><h1 class="page-title">Nenhuma build instalada</h1>
       <p class="page-lead">A instalação automática chega na próxima versão do Flamingo.</p></section>`;
@@ -96,7 +78,6 @@ function drawMain() {
   }
   renderBuild(mainEl, card, state.system, {
     onPlay: (preset) => play(card.id, preset),
-    onOpenSettings: () => onSelect({ kind: 'settings', id: card.id }),
     onOpenPath: (kind) => api.openPath(kind, card.id).catch((e) => showToast(String(e), 'error')),
     onInstall: install,
     onCanal: (canal) => trocarCanal(card.id, canal),
@@ -113,16 +94,6 @@ function drawMain() {
     installing,
   });
   drift();
-}
-
-async function saveSettings(card, settings) {
-  try {
-    await api.saveSettings(card.id, settings);
-    card.settings = settings;
-    showToast('Salvo', 'info', 1800);
-  } catch (e) {
-    showToast(`Não foi possível salvar: ${e}`, 'error');
-  }
 }
 
 function onSelect(next) {

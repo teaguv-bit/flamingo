@@ -1109,9 +1109,9 @@ mod tests {
         assert!(card.instalada);
         assert_eq!(card.versao, "1.2.3-amd.2");
         assert_eq!(card.presets, vec![Preset::SeriesS, Preset::SeriesX]);
-        assert!(card.aviso.as_deref().is_some_and(|a| a.starts_with("Experimental")));
+        assert_eq!(card.aviso, None);
         let larp = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
-        assert_eq!(larp.presets, vec![Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
+        assert_eq!(larp.presets, vec![Preset::SeriesS, Preset::SeriesX]);
         assert_eq!(larp.aviso, None);
     }
 
@@ -1146,7 +1146,7 @@ mod tests {
         assert!(card.instalada);
         assert_eq!(card.nome, "Victory Bogdy");
         assert_eq!(card.versao, "1.3.0");
-        assert_eq!(card.presets, vec![Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
+        assert_eq!(card.presets, vec![Preset::SeriesS, Preset::SeriesX]);
         assert!(card.aviso.as_deref().is_some_and(|a| a.starts_with("Experimental")));
         assert!(!card.reseta_shaders);
     }

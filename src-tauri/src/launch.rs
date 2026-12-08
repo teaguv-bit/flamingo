@@ -1,7 +1,7 @@
 //! Iniciar o jogo (via o script da build) e recusar se ele já estiver aberto.
 
 use crate::builds::{Install, LaunchSpec};
-use crate::model::{Preset, UserSettings};
+use crate::model::Preset;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
@@ -115,7 +115,6 @@ pub fn has_game(nomes: impl IntoIterator<Item = String>) -> bool {
 pub fn play(
     install: &Install,
     preset: Preset,
-    settings: &UserSettings,
     game: Option<&Path>,
     controles: &crate::controller::Escolha,
     running: &dyn Fn() -> bool,
@@ -127,7 +126,7 @@ pub fn play(
     let game = game.ok_or(PlayError::PastaInvalida)?;
     crate::builds::larp::validate_game_dir(game).map_err(|_| PlayError::PastaInvalida)?;
     crate::builds::larp::ensure_scarlett(game).map_err(PlayError::Io)?;
-    let spec = install.prepare(preset, settings, game, controles).map_err(PlayError::Io)?;
+    let spec = install.prepare(preset, game, controles).map_err(PlayError::Io)?;
     spawn(&spec).map(|c| (c, spec.log.clone())).map_err(PlayError::Io)
 }
 
@@ -243,8 +242,6 @@ mod tests {
             args,
             ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", r"C:\B\larp\bin\launch.ps1", "-SeriesS"]
         );
-        let (_, padrao) = launch_command(Path::new(r"C:\B\larp"), Preset::Padrao);
-        assert_eq!(padrao.last().map(String::as_str), Some("-SeriesS"));
     }
 
     #[test]
@@ -281,7 +278,7 @@ mod tests {
         let moved = d.path().join("jogo-que-sumiu");
         std::fs::write(root.join("game-dir.txt"), moved.to_string_lossy().as_bytes()).unwrap();
         let l = Install::detect(crate::builds::Kind::Larp, &root).unwrap();
-        let r = play(&l, Preset::Padrao, &UserSettings::nosso_melhor_larp(), Some(&moved), &Default::default(), &|| false);
+        let r = play(&l, Preset::SeriesS, Some(&moved), &Default::default(), &|| false);
         let err = r.unwrap_err();
         assert!(matches!(err, PlayError::PastaInvalida));
         assert_eq!(err.to_string(), "Pasta do jogo inválida: não encontrei o gta6.exe. Escolha a pasta de novo.");
@@ -299,7 +296,7 @@ mod tests {
         std::fs::write(root.join("options.ini"), "xess_fg = 2\n").unwrap();
         std::fs::write(root.join("data/7952987A/settings.ini"), "resolution = default\n").unwrap();
         let l = Install::detect(crate::builds::Kind::Larp, &root).unwrap();
-        let r = play(&l, Preset::Padrao, &UserSettings::nosso_melhor_larp(), Some(root.as_path()), &Default::default(), &|| true);
+        let r = play(&l, Preset::SeriesS, Some(root.as_path()), &Default::default(), &|| true);
         assert!(matches!(r, Err(PlayError::JaAberto)));
         assert_eq!(std::fs::read_to_string(root.join("options.ini")).unwrap(), "xess_fg = 2\n");
         assert!(!root.join("options.ini.flamingo-backup").exists());

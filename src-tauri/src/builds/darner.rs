@@ -1,9 +1,9 @@
-//! Darner (tyr0nsur/Darner): um único `darner.exe`. Sem o nosso Padrão: o botão principal usa a
-//! predefinição do próprio Darner. Tudo vai pela linha de comando (`--set NOME=VALOR`); o
+//! Darner (tyr0nsur/Darner): um único `darner.exe`. Os botões escolhem o console (Series S/X); os
+//! gráficos ficam no menu do próprio Darner (predefinição `custom`). Tudo vai pela linha de comando (`--set NOME=VALOR`); o
 //! `darner-settings.txt` nunca é escrito (o dono usa o mesmo arquivo na build própria dele).
 
 use crate::controller::Escolha;
-use crate::model::{DarnerPreset, Preset, UserSettings, WindowMode};
+use crate::model::Preset;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -53,19 +53,8 @@ pub fn newest_play_log(logs: &Path) -> Option<PathBuf> {
         .max()
 }
 
-pub fn preset_value(p: DarnerPreset) -> &'static str {
-    match p {
-        DarnerPreset::Ultra => "ultra",
-        DarnerPreset::Low => "low",
-        DarnerPreset::Medium => "medium",
-        DarnerPreset::High => "high",
-        DarnerPreset::Veryhigh => "veryhigh",
-        DarnerPreset::Max => "max",
-    }
-}
-
-/// `play "<jogo>" --set …`. Padrão = predefinição escolhida; Series S/X = console de fábrica.
-pub fn args(preset: Preset, s: &UserSettings, game: &Path, c: &Escolha) -> Vec<OsString> {
+/// `play "<jogo>" --set …`: o console do botão e as configurações do menu do Darner (`custom`).
+pub fn args(preset: Preset, game: &Path, c: &Escolha) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec!["play".into(), game.join("game_scarlett_master.exe").into_os_string()];
     let mut set = |v: String| {
         a.push("--set".into());
@@ -75,16 +64,8 @@ pub fn args(preset: Preset, s: &UserSettings, game: &Path, c: &Escolha) -> Vec<O
     for v in ["DARNER_UPDATE_CHECK=0", "DARNER_MENU_AUTO_OFFERED=1", "DARNER_MENU_SETTINGS_VERSION=2", "DARNER_FIRST_START_PRELOAD=0"] {
         set(v.into());
     }
-    match preset {
-        Preset::Padrao => set(format!("DARNER_MENU_PRESET={}", preset_value(s.predefinicao_darner))),
-        Preset::SeriesS | Preset::SeriesX => {
-            set("DARNER_MENU_PRESET=custom".into());
-            set(format!("DARNER_MENU_CONSOLE={}", if preset == Preset::SeriesS { "series-s" } else { "series-x" }));
-        }
-    }
-    if s.modo == WindowMode::TelaCheia {
-        set("DARNER_FULLSCREEN=1".into());
-    }
+    set("DARNER_MENU_PRESET=custom".into());
+    set(format!("DARNER_MENU_CONSOLE={}", if preset == Preset::SeriesX { "series-x" } else { "series-s" }));
     // O Darner só tem ícones de PlayStation e Xbox: com teclado, fica o padrão dele.
     if let Some(p) = c.prompts.filter(|p| *p != "keys") {
         set(format!("DARNER_PROMPTS={p}"));
@@ -104,8 +85,8 @@ mod tests {
     }
 
     #[test]
-    fn main_button_uses_darner_preset() {
-        let a = args(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default());
+    fn buttons_pick_the_console_and_the_menu_keeps_the_rest() {
+        let a = args(Preset::SeriesS, Path::new(r"C:\G"), &Escolha::default());
         assert_eq!(a[0], "play");
         assert_eq!(a[1], r"C:\G\game_scarlett_master.exe");
         assert_eq!(
@@ -115,24 +96,11 @@ mod tests {
                 "DARNER_MENU_AUTO_OFFERED=1",
                 "DARNER_MENU_SETTINGS_VERSION=2",
                 "DARNER_FIRST_START_PRELOAD=0",
-                "DARNER_MENU_PRESET=ultra"
+                "DARNER_MENU_PRESET=custom",
+                "DARNER_MENU_CONSOLE=series-s"
             ]
         );
-        let mut s = UserSettings::nosso_melhor_larp();
-        s.predefinicao_darner = DarnerPreset::Veryhigh;
-        s.modo = WindowMode::TelaCheia;
-        let a = args(Preset::Padrao, &s, Path::new(r"C:\G"), &Escolha::default());
-        assert!(sets(&a).contains(&"DARNER_MENU_PRESET=veryhigh".to_string()));
-        assert!(sets(&a).contains(&"DARNER_FULLSCREEN=1".to_string()));
-    }
-
-    #[test]
-    fn series_buttons_use_console_profile() {
-        let s = UserSettings::nosso_melhor_larp();
-        let ss = sets(&args(Preset::SeriesS, &s, Path::new("g"), &Escolha::default()));
-        assert!(ss.contains(&"DARNER_MENU_PRESET=custom".to_string()));
-        assert!(ss.contains(&"DARNER_MENU_CONSOLE=series-s".to_string()));
-        let sx = sets(&args(Preset::SeriesX, &s, Path::new("g"), &Escolha::default()));
+        let sx = sets(&args(Preset::SeriesX, Path::new("g"), &Escolha::default()));
         assert!(sx.contains(&"DARNER_MENU_CONSOLE=series-x".to_string()));
         assert!(!sx.iter().any(|v| v.starts_with("DARNER_FULLSCREEN")));
     }
@@ -140,7 +108,7 @@ mod tests {
     #[test]
     fn controls_go_to_set() {
         let c = Escolha { prompts: Some("playstation"), mouse_sens: Some(0.003) };
-        let v = sets(&args(Preset::SeriesX, &UserSettings::nosso_melhor_larp(), Path::new("g"), &c));
+        let v = sets(&args(Preset::SeriesX, Path::new("g"), &c));
         assert!(v.contains(&"DARNER_PROMPTS=playstation".to_string()));
         assert!(v.contains(&"DARNER_MOUSE_SENS=0.003".to_string()));
     }
@@ -148,7 +116,7 @@ mod tests {
     #[test]
     fn darner_has_no_keyboard_icons() {
         let c = Escolha { prompts: Some("keys"), mouse_sens: None };
-        let v = sets(&args(Preset::SeriesX, &UserSettings::nosso_melhor_larp(), Path::new("g"), &c));
+        let v = sets(&args(Preset::SeriesX, Path::new("g"), &c));
         assert!(!v.iter().any(|s| s.starts_with("DARNER_PROMPTS")));
     }
 
