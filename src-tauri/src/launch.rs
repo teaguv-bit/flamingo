@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 
 /// Processos de jogo de qualquer build: se algum existir, nada é gravado nem iniciado.
-pub const GAME_PROCESSES: &[&str] = &["larp.exe", "victory.exe", "darner.exe", "gta6.exe", "ReVictory-RDNA3.exe"];
+pub const GAME_PROCESSES: &[&str] =
+    &["larp.exe", "victory.exe", "darner.exe", "gta6.exe", "ReVictory-RDNA3.exe", "victory-amd.exe"];
 
 #[derive(Debug)]
 pub enum PlayError {

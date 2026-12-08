@@ -634,6 +634,11 @@ pub fn install_build(
         Kind::Revictory => {
             install::install_single_exe(&file, &target, crate::builds::revictory::EXE, &a.tag).map(|_| target.clone())
         }
+        // Dados da Bogdy em %LOCALAPPDATA%\VIctoryBogdy: nada a trazer; só o zip da versão.
+        Kind::Bogdy => install::install_zip(&file, &target, &|p| {
+            crate::builds::bogdy::BogdyInstall::detect_with_home(p, PathBuf::new()).is_some()
+        })
+        .map(|_| target.clone()),
         // Dados do Darner em %LOCALAPPDATA%\darner: também nada a trazer.
         Kind::Darner => {
             install::install_single_exe(&file, &target, crate::builds::darner::EXE, &a.tag).map(|_| target.clone())
@@ -1108,6 +1113,55 @@ mod tests {
         let larp = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
         assert_eq!(larp.presets, vec![Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
         assert_eq!(larp.aviso, None);
+    }
+
+    fn fake_bogdy_download(_url: &str, dest: &Path, _sha: &str, total: u64, p: &mut dyn FnMut(u64, u64)) -> Result<(), DownloadError> {
+        use std::io::Write;
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(dest).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        // Como o zip real: tudo na raiz, sem pasta por cima.
+        for n in ["victory-amd.exe", "scripts/PLAY_AMD.ps1", "scripts/default-settings.ini", "fsr/amd_fidelityfx_loader_dx12.dll"] {
+            z.start_file(n, o).unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        z.finish().unwrap();
+        p(total, total);
+        Ok(())
+    }
+
+    #[test]
+    fn bogdy_zip_installs_and_card_is_experimental() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        let fetch = |_: &str| github::parse_releases(include_str!("../tests/fixtures/releases-bogdy.json"));
+        let v = install_build(&cfg, "bogdy", &fetch, &fake_bogdy_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0).unwrap();
+        assert_eq!(v, "1.3.0");
+        let e = &Config::load(&cfg).builds["bogdy"];
+        assert_eq!(e.path, d.path().join("builds").join("bogdy-1.3.0"));
+        assert!(e.path.join("scripts/PLAY_AMD.ps1").is_file());
+        assert_eq!(install::installed_tag(&e.path).as_deref(), Some("v1.3.0"));
+        let card = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == "bogdy").unwrap();
+        assert!(card.instalada);
+        assert_eq!(card.nome, "Victory Bogdy");
+        assert_eq!(card.versao, "1.3.0");
+        assert_eq!(card.presets, vec![Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
+        assert!(card.aviso.as_deref().is_some_and(|a| a.starts_with("Experimental")));
+        assert!(!card.reseta_shaders);
+    }
+
+    #[test]
+    fn bogdy_zip_without_the_script_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        with_builds_dir(&cfg, &d.path().join("builds"));
+        let fetch = |_: &str| github::parse_releases(include_str!("../tests/fixtures/releases-bogdy.json"));
+        // Um zip de outra build (larp) no lugar: nada fica instalado.
+        let err = install_build(&cfg, "bogdy", &fetch, &fake_cnf_download, &|| false, &mut |_, _, _| {}, None, &cfg.join("bk"), 0);
+        assert!(err.is_err());
+        assert!(!d.path().join("builds/bogdy-1.3.0").exists());
+        assert!(!Config::load(&cfg).builds.contains_key("bogdy"));
     }
 
     #[test]

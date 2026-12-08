@@ -52,7 +52,17 @@ pub const DARNER: BuildSource = BuildSource {
     kind: crate::builds::Kind::Darner,
 };
 
-pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &DARNER];
+pub const BOGDY: BuildSource = BuildSource {
+    id: "bogdy",
+    nome: "Victory Bogdy",
+    repo: "ByBogdy/victory-bogdy",
+    prerelease: false,
+    // victory-bogdy-v1.3.0-windows-x64-znver2.zip (as releases launcher-v* só trazem o launcher dele).
+    asset: |n| n.starts_with("victory-bogdy-") && n.ends_with(".zip"),
+    kind: crate::builds::Kind::Bogdy,
+};
+
+pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &DARNER, &BOGDY];
 
 pub fn by_id(id: &str) -> Option<&'static BuildSource> {
     ALL.iter().copied().find(|b| b.id == id)
@@ -69,6 +79,14 @@ pub fn latest(releases: &[Release], src: &BuildSource) -> Option<(Release, Asset
 mod tests {
     use super::*;
     use crate::github::parse_releases;
+
+    #[test]
+    fn bogdy_takes_the_game_zip_not_the_launcher() {
+        assert!((BOGDY.asset)("victory-bogdy-v1.3.0-windows-x64-znver2.zip"));
+        assert!(!(BOGDY.asset)("VIctory-Bogdy-Launcher.exe"));
+        assert!(!(BOGDY.asset)("victory-amd.exe"));
+        assert!(!(BOGDY.asset)("SHA256SUMS.txt"));
+    }
 
     #[test]
     fn larp_accepts_old_and_new_zip_names() {

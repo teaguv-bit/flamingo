@@ -33,8 +33,10 @@ pub fn summarize(log: &str) -> SessionSummary {
         if line.contains("887A0006") || line.contains("device removed") || line.contains("host GPU failure") {
             travou = true;
         }
-        // larp, ReVictory e CNF: larp_gpu; Darner: darner_gpu (mesmo formato).
-        let gpu = line.split("larp_gpu::host: ").nth(1).or_else(|| line.split("darner_gpu::host: ").nth(1));
+        // larp, ReVictory e CNF: larp_gpu; Darner: darner_gpu; Bogdy: bogdy_gpu (mesmo formato).
+        let gpu = ["larp_gpu::host: ", "darner_gpu::host: ", "bogdy_gpu::host: "]
+            .iter()
+            .find_map(|m| line.split(m).nth(1));
         if let Some(rest) = gpu {
             let fps = rest.split(" fps").next().and_then(|v| v.trim().parse::<f32>().ok());
             let draws = rest

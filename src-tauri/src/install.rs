@@ -69,8 +69,8 @@ pub fn target_dir(builds_dir: &Path, id: &str, version: &str) -> PathBuf {
     builds_dir.join(format!("{id}-{version}"))
 }
 
-/// Extrai em `<final>.tmp`, renomeia para a pasta final e grava a pasta do jogo.
-pub fn install_larp(zip: &Path, target: &Path, game_dir: Option<&Path>) -> io::Result<LarpInstall> {
+/// Extrai em `<final>.tmp`, confere com `reconhece` e só então renomeia para a pasta final.
+pub fn install_zip(zip: &Path, target: &Path, reconhece: &dyn Fn(&Path) -> bool) -> io::Result<()> {
     let mut tmp = target.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -82,14 +82,21 @@ pub fn install_larp(zip: &Path, target: &Path, game_dir: Option<&Path>) -> io::R
     }
     let staged = (|| {
         extract_zip(zip, &tmp)?;
-        LarpInstall::detect(&tmp)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "o zip não tem uma build reconhecível"))?;
+        if !reconhece(&tmp) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "o zip não tem uma build reconhecível"));
+        }
         std::fs::rename(&tmp, target)
     })();
     if let Err(e) = staged {
         let _ = std::fs::remove_dir_all(&tmp);
         return Err(e);
     }
+    Ok(())
+}
+
+/// Extrai em `<final>.tmp`, renomeia para a pasta final e grava a pasta do jogo.
+pub fn install_larp(zip: &Path, target: &Path, game_dir: Option<&Path>) -> io::Result<LarpInstall> {
+    install_zip(zip, target, &|p| LarpInstall::detect(p).is_some())?;
     let install = LarpInstall::detect(target)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "build não encontrada após instalar"))?;
     if let Some(game) = game_dir {

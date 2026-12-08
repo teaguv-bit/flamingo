@@ -37,4 +37,4 @@ export const DARNER_PRESET_HINT = {
   max: 'Series X, 4K com ray tracing: o mais pesado',
 };
 /** Builds que usam o nosso Padrão testado (as outras têm regras próprias). */
-export const usesOurPadrao = (id) => id === 'larp-amd' || id === 'revictory';
+export const usesOurPadrao = (id) => id === 'larp-amd' || id === 'revictory' || id === 'bogdy';

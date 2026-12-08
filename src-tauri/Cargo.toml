@@ -27,7 +27,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 # Lista de processos direto do Windows (sem tasklist: instantâneo e sem janela de console).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp"] }
+# Cryptography: só a ferramenta de assinatura (examples/assinar.rs) usa, para a chave presa ao Windows.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -41,3 +42,8 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
+
+# Os testes da ferramenta de assinatura (senha e chave presa ao Windows) rodam com o cargo test.
+[[example]]
+name = "assinar"
+test = true

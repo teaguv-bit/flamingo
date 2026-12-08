@@ -1,5 +1,6 @@
 //! Adaptadores das builds. Cada build fala com o Flamingo só pelos arquivos e scripts que documenta.
 
+pub mod bogdy;
 pub mod cnf;
 pub mod darner;
 pub mod larp;
@@ -20,6 +21,7 @@ pub enum Kind {
     Cnf,
     Revictory,
     Darner,
+    Bogdy,
 }
 
 impl Kind {
@@ -34,6 +36,7 @@ impl Kind {
     pub fn aviso(self) -> Option<&'static str> {
         match self {
             Kind::Cnf => Some(cnf::AVISO),
+            Kind::Bogdy => Some(bogdy::AVISO),
             _ => None,
         }
     }
@@ -47,6 +50,7 @@ pub enum Install {
     Cnf(LarpInstall),
     Revictory(revictory::RevictoryInstall),
     Darner(darner::DarnerInstall),
+    Bogdy(bogdy::BogdyInstall),
 }
 
 /// Como iniciar o jogo: programa, argumentos, variáveis e para onde vai a saída.
@@ -67,6 +71,7 @@ impl Install {
             Kind::Cnf => LarpInstall::detect(root).map(Install::Cnf),
             Kind::Revictory => revictory::RevictoryInstall::detect(root).map(Install::Revictory),
             Kind::Darner => darner::DarnerInstall::detect(root).map(Install::Darner),
+            Kind::Bogdy => bogdy::BogdyInstall::detect(root).map(Install::Bogdy),
         }
     }
     /// Os botões de jogar que essa build tem.
@@ -79,6 +84,7 @@ impl Install {
             Install::Cnf(_) => Kind::Cnf,
             Install::Revictory(_) => Kind::Revictory,
             Install::Darner(_) => Kind::Darner,
+            Install::Bogdy(_) => Kind::Bogdy,
         }
     }
     pub fn root(&self) -> &Path {
@@ -86,6 +92,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => &l.root,
             Install::Revictory(r) => &r.root,
             Install::Darner(r) => &r.root,
+            Install::Bogdy(b) => &b.root,
         }
     }
     pub fn version(&self) -> String {
@@ -94,6 +101,7 @@ impl Install {
             Install::Cnf(l) => self.installed_tag().map(|t| crate::github::display_version(&t)).unwrap_or_else(|| l.version()),
             Install::Revictory(r) => r.version(),
             Install::Darner(r) => r.version(),
+            Install::Bogdy(b) => b.version(),
         }
     }
     pub fn installed_tag(&self) -> Option<String> {
@@ -104,7 +112,8 @@ impl Install {
         match self {
             Install::Larp(l) | Install::Cnf(l) => l.set_game_dir(dir),
             // O ReVictory recebe o exe do jogo na linha de comando.
-            Install::Revictory(_) | Install::Darner(_) => Ok(()),
+            // ReVictory e Darner recebem o jogo na linha de comando; a Bogdy, o script dela.
+            Install::Revictory(_) | Install::Darner(_) | Install::Bogdy(_) => Ok(()),
         }
     }
     pub fn last_session(&self) -> SessionSummary {
@@ -114,6 +123,7 @@ impl Install {
             Install::Darner(r) => darner::newest_play_log(&r.logs_dir())
                 .map(|p| crate::session::summarize_file(&p))
                 .unwrap_or_default(),
+            Install::Bogdy(b) => b.newest_log().map(|p| crate::session::summarize_file(&p)).unwrap_or_default(),
         }
     }
     pub fn shaders_prontos(&self) -> bool {
@@ -122,6 +132,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => l.root.join("cache").join("pipelines"),
             Install::Revictory(r) => r.home.join("cache"),
             Install::Darner(r) => r.home.join("cache"),
+            Install::Bogdy(b) => b.cache_dir().join("pipelines"),
         };
         std::fs::read_dir(cache).map(|mut d| d.next().is_some()).unwrap_or(false)
     }
@@ -130,6 +141,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => l.root.join("data"),
             Install::Revictory(r) => r.data_dir(),
             Install::Darner(r) => r.home.join("data"),
+            Install::Bogdy(b) => b.data_dir(),
         };
         data.join("7952987A").join("saves")
     }
@@ -138,6 +150,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => l.root.join("logs"),
             Install::Revictory(r) => r.home.join("logs"),
             Install::Darner(r) => r.logs_dir(),
+            Install::Bogdy(b) => b.logs_dir(),
         }
     }
     /// Grava o perfil escolhido e devolve como iniciar. `game` = pasta do jogo já validada.
@@ -171,6 +184,11 @@ impl Install {
                     cwd: l.root.clone(),
                     log: None,
                 })
+            }
+            Install::Bogdy(b) => {
+                b.apply(preset, s)?;
+                let (exe, args) = bogdy::launch_command(&b.root, preset, game);
+                Ok(LaunchSpec { exe, args, env: vec![], cwd: b.root.clone(), log: None })
             }
             Install::Darner(r) => Ok(LaunchSpec {
                 exe: r.root.join(darner::EXE),
@@ -317,6 +335,38 @@ mod tests {
 ").unwrap();
         assert_eq!(i.last_session().fps_real, Some(40.0));
         assert_eq!(i.kind(), Kind::Darner);
+    }
+
+    #[test]
+    fn bogdy_prepare_writes_settings_and_uses_the_script() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("bogdy-1.3.0");
+        std::fs::create_dir_all(root.join("scripts")).unwrap();
+        std::fs::write(root.join(bogdy::EXE), "x").unwrap();
+        std::fs::write(bogdy::script(&root), "x").unwrap();
+        assert!(Install::detect(Kind::Bogdy, &root).is_some());
+        let home = d.path().join("VIctoryBogdy");
+        let i = Install::Bogdy(bogdy::BogdyInstall::detect_with_home(&root, home.clone()).unwrap());
+        let spec = i.prepare(Preset::Padrao, &UserSettings::nosso_melhor_larp(), Path::new(r"C:\G"), &Escolha::default()).unwrap();
+        assert_eq!(spec.exe, bogdy::launch_command(&root, Preset::Padrao, Path::new(r"C:\G")).0);
+        assert_eq!(spec.log, None);
+        let ini = std::fs::read_to_string(home.join("data/7952987A/settings.ini")).unwrap();
+        assert!(ini.contains("resolution = 1664x936"), "{ini}");
+        assert_eq!(i.saves_dir(), home.join("data/7952987A/saves"));
+        assert_eq!(i.logs_dir(), home.join("amd-preload-v1/logs"));
+        assert_eq!(i.presets(), &[Preset::Padrao, Preset::SeriesS, Preset::SeriesX]);
+        assert!(i.kind().aviso().is_some());
+        assert!(!i.shaders_prontos());
+        std::fs::create_dir_all(home.join("bogdy-cache/pipelines")).unwrap();
+        std::fs::write(home.join("bogdy-cache/pipelines/created-pipelines.bin"), "x").unwrap();
+        assert!(i.shaders_prontos());
+        std::fs::create_dir_all(i.logs_dir()).unwrap();
+        std::fs::write(
+            i.logs_dir().join("20261208-090000-000-bbbb-runtime.log"),
+            "2026-12-08T12:00:00.0Z  INFO bogdy_gpu::host: 24.0 fps, 41.6 ms/frame (x), 3000 draws/frame; dropped\n",
+        )
+        .unwrap();
+        assert_eq!(i.last_session().fps_real, Some(24.0));
     }
 
     #[test]
