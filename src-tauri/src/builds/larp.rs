@@ -220,6 +220,41 @@ impl LarpInstall {
         write_with_backup(&self.options_path(), &plan_options())
     }
 
+    /// Ícones dos botões (`auto`, `playstation`, `xbox`, `keys`; None = `auto`). O larp-amd lê `prompts`
+    /// do options.ini desde a 4.6; a 4.5.1 recusa chave que não conhece, então nela nada muda.
+    pub fn usar_icones_larp(&self, prompts: Option<&str>) -> io::Result<()> {
+        let launch = std::fs::read_to_string(self.root.join("bin").join("launch.ps1"))?;
+        if !launch.contains("prompts = 'auto'") {
+            return Ok(());
+        }
+        write_with_backup(&self.options_path(), &[("prompts".to_owned(), prompts.unwrap_or("auto").to_owned())])
+    }
+
+    /// A CNF fixa `$env:LARP_PROMPTS = 'auto'` no próprio launch.ps1 (e apaga qualquer LARP_ de fora):
+    /// o Flamingo troca essa linha pela escolha da tela Controles. Sem a linha, nada muda.
+    pub fn usar_icones_cnf(&self, prompts: Option<&str>) -> io::Result<()> {
+        let path = self.root.join("bin").join("launch.ps1");
+        let texto = std::fs::read_to_string(&path)?;
+        let nova = format!("$env:LARP_PROMPTS = '{}'", prompts.unwrap_or("auto"));
+        let mut mudou = false;
+        let saida: String = texto
+            .split_inclusive('\n')
+            .map(|linha| {
+                let corpo = linha.trim_end_matches(['\r', '\n']);
+                if corpo.trim_start().starts_with("$env:LARP_PROMPTS =") && corpo.trim() != nova {
+                    mudou = true;
+                    format!("{nova}{}", &linha[corpo.len()..])
+                } else {
+                    linha.to_owned()
+                }
+            })
+            .collect();
+        if mudou {
+            std::fs::write(&path, saida)?;
+        }
+        Ok(())
+    }
+
     /// O arquivo do menu F10 (`data\7952987A\settings.ini`).
     pub fn settings_path(&self) -> PathBuf {
         self.root.join("data").join("7952987A").join("settings.ini")
@@ -352,6 +387,45 @@ mod options_tests {
         // A pessoa nunca tinha arquivo: no console volta a não ter (o jogo usa o padrão).
         l.usar_perfil(false).unwrap();
         assert!(!l.settings_path().exists());
+    }
+
+    #[test]
+    fn cnf_icones_trocam_so_a_linha_do_launch() {
+        let d = tempfile::tempdir().unwrap();
+        let l = LarpInstall { root: d.path().to_path_buf() };
+        std::fs::create_dir_all(d.path().join("bin")).unwrap();
+        let launch = d.path().join("bin/launch.ps1");
+        let antes = "$env:LARP_DS_TRIGGERS = '1'\r\n$env:LARP_PROMPTS = 'auto'\r\n$env:LARP_TRAINER = '1'\r\n";
+        std::fs::write(&launch, antes).unwrap();
+        l.usar_icones_cnf(Some("playstation")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&launch).unwrap(),
+            "$env:LARP_DS_TRIGGERS = '1'\r\n$env:LARP_PROMPTS = 'playstation'\r\n$env:LARP_TRAINER = '1'\r\n"
+        );
+        l.usar_icones_cnf(None).unwrap();
+        assert_eq!(std::fs::read_to_string(&launch).unwrap(), antes);
+        // Versão sem a linha: nada muda.
+        std::fs::write(&launch, "x\n").unwrap();
+        l.usar_icones_cnf(Some("xbox")).unwrap();
+        assert_eq!(std::fs::read_to_string(&launch).unwrap(), "x\n");
+    }
+
+    #[test]
+    fn larp_icones_so_na_versao_que_conhece_prompts() {
+        let d = tempfile::tempdir().unwrap();
+        let l = LarpInstall { root: d.path().to_path_buf() };
+        std::fs::create_dir_all(d.path().join("bin")).unwrap();
+        let launch = d.path().join("bin/launch.ps1");
+        // 4.5.1: não conhece `prompts` (e recusaria a chave).
+        std::fs::write(&launch, "$opt = @{ frame_rate = 'default' }").unwrap();
+        l.usar_icones_larp(Some("playstation")).unwrap();
+        assert!(!l.options_path().exists());
+        // 4.6+.
+        std::fs::write(&launch, "$opt = @{ xess_fg = 'off'; prompts = 'auto' }").unwrap();
+        l.usar_icones_larp(Some("playstation")).unwrap();
+        assert!(std::fs::read_to_string(l.options_path()).unwrap().contains("prompts = playstation"));
+        l.usar_icones_larp(None).unwrap();
+        assert!(std::fs::read_to_string(l.options_path()).unwrap().contains("prompts = auto"));
     }
 
     fn opt<'a>(w: &'a [(String, String)], k: &str) -> Option<&'a str> {

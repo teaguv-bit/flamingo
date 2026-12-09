@@ -159,8 +159,14 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => {
                 // A CNF não leva nem as correções: o options.ini dela recusa `frame_rate = default`.
                 match self {
-                    Install::Larp(_) => l.apply()?,
-                    _ => l.usar_perfil(preset == Preset::Pc)?,
+                    Install::Larp(_) => {
+                        l.apply()?;
+                        l.usar_icones_larp(c.prompts)?;
+                    }
+                    _ => {
+                        l.usar_perfil(preset == Preset::Pc)?;
+                        l.usar_icones_cnf(c.prompts)?;
+                    }
                 }
                 let (exe, args) = crate::launch::launch_command(&l.root, preset);
                 Ok(LaunchSpec {
