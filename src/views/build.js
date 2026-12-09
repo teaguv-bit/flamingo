@@ -136,6 +136,7 @@ export function renderBuild(el, card, system, { onPlay, onOpenPath, onInstall, o
     const SUB = {
       series_s: ['Series S', 'mais leve, como no console'],
       series_x: ['Series X', 'mais bonito, mais pesado'],
+      pc: ['PC', 'com as configurações recomendadas; o que mudar no F10 fica só aqui'],
     };
     const main = card.presets[0];
     const mainText = `Jogar · ${SUB[main][0]}`;

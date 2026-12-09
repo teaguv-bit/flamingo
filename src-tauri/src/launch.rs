@@ -29,7 +29,7 @@ impl std::fmt::Display for PlayError {
 }
 
 /// `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File <root>\bin\launch.ps1 [-SeriesS]`.
-/// Padrão e Series S usam o perfil Series S; Series X vai sem a flag.
+/// Series S e PC (da CNF) usam o perfil Series S; Series X vai sem a flag.
 pub fn launch_command(root: &Path, preset: Preset) -> (PathBuf, Vec<String>) {
     let script = root.join("bin").join("launch.ps1");
     let mut args: Vec<String> = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]

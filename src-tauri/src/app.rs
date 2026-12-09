@@ -97,7 +97,7 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 aviso: kind_of(id).aviso().map(String::from),
                 versao: install.as_ref().map(Install::version).unwrap_or_default(),
                 instalada: install.is_some(),
-                recomendada: id == LARP_ID,
+                recomendada: id == CNF_ID,
                 shaders_prontos: install.as_ref().is_some_and(Install::shaders_prontos),
                 settings: entry.settings,
                 ultima_sessao: install.as_ref().map(Install::last_session).unwrap_or_default(),
@@ -125,7 +125,7 @@ pub fn build_state(config_dir: &Path, system: SystemInfo, updates: &[UpdateInfo]
                 aviso: src.kind.aviso().map(String::from),
                 versao: String::new(),
                 instalada: false,
-                recomendada: src.id == LARP_ID,
+                recomendada: src.id == CNF_ID,
                 shaders_prontos: false,
                 settings: UserSettings::nosso_melhor_larp(),
                 ultima_sessao: SessionSummary::default(),
@@ -714,7 +714,7 @@ mod tests {
         let card = &st.builds[0];
         assert_eq!(card.id, LARP_ID);
         assert!(card.instalada);
-        assert!(card.recomendada);
+        assert!(!card.recomendada, "a recomendada agora é a CNF");
         assert_eq!(card.versao, "4.5.1");
         assert!(!card.shaders_prontos);
         assert_eq!(card.settings, UserSettings::nosso_melhor_larp());
@@ -1110,8 +1110,9 @@ mod tests {
         let card = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == CNF_ID).unwrap();
         assert!(card.instalada);
         assert_eq!(card.versao, "1.2.3-amd.2");
-        assert_eq!(card.presets, vec![Preset::SeriesS, Preset::SeriesX]);
         assert_eq!(card.aviso, None);
+        assert!(card.recomendada);
+        assert_eq!(card.presets, vec![Preset::SeriesS, Preset::SeriesX, Preset::Pc]);
         let larp = build_state(&cfg, sys(), &[]).builds.into_iter().find(|b| b.id == LARP_ID).unwrap();
         assert_eq!(larp.presets, vec![Preset::SeriesS, Preset::SeriesX]);
         assert_eq!(larp.aviso, None);

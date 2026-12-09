@@ -74,6 +74,8 @@ pub enum DarnerPreset {
 pub enum Preset {
     SeriesS,
     SeriesX,
+    /// Só na CNF: Series S com as configurações recomendadas (perfil próprio do F10).
+    Pc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -28,7 +28,10 @@ pub enum Kind {
 impl Kind {
     /// Os botões de jogar: o mesmo para todas as builds.
     pub fn presets(self) -> &'static [Preset] {
-        &[Preset::SeriesS, Preset::SeriesX]
+        match self {
+            Kind::Cnf => &[Preset::SeriesS, Preset::SeriesX, Preset::Pc],
+            _ => &[Preset::SeriesS, Preset::SeriesX],
+        }
     }
     /// Aviso mostrado na tela da build.
     pub fn aviso(self) -> Option<&'static str> {
@@ -155,8 +158,9 @@ impl Install {
         match self {
             Install::Larp(l) | Install::Cnf(l) => {
                 // A CNF não leva nem as correções: o options.ini dela recusa `frame_rate = default`.
-                if let Install::Larp(_) = self {
-                    l.apply()?;
+                match self {
+                    Install::Larp(_) => l.apply()?,
+                    _ => l.usar_perfil(preset == Preset::Pc)?,
                 }
                 let (exe, args) = crate::launch::launch_command(&l.root, preset);
                 Ok(LaunchSpec {
@@ -295,10 +299,25 @@ mod tests {
     }
 
     #[test]
-    fn every_build_has_only_the_console_buttons() {
-        for k in [Kind::Larp, Kind::Cnf, Kind::Revictory, Kind::Darner, Kind::Bogdy] {
+    fn console_buttons_and_pc_only_on_cnf() {
+        for k in [Kind::Larp, Kind::Revictory, Kind::Darner, Kind::Bogdy] {
             assert_eq!(k.presets(), &[Preset::SeriesS, Preset::SeriesX], "{k:?}");
         }
+        assert_eq!(Kind::Cnf.presets(), &[Preset::SeriesS, Preset::SeriesX, Preset::Pc]);
+    }
+
+    #[test]
+    fn cnf_pc_is_series_s_with_its_own_f10() {
+        let d = tempfile::tempdir().unwrap();
+        let i = fake_cnf(d.path());
+        let ini = i.root().join("data/7952987A/settings.ini");
+        std::fs::create_dir_all(ini.parent().unwrap()).unwrap();
+        std::fs::write(&ini, "frame_generation = off\n").unwrap();
+        let spec = i.prepare(Preset::Pc, Path::new("g"), &Escolha::default()).unwrap();
+        assert!(spec.args.iter().any(|a| a == "-SeriesS"));
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("frame_generation = 2x"));
+        i.prepare(Preset::SeriesX, Path::new("g"), &Escolha::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), "frame_generation = off\n");
     }
 
     #[test]

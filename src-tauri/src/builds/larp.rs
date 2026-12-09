@@ -219,7 +219,74 @@ impl LarpInstall {
     pub fn apply(&self) -> io::Result<()> {
         write_with_backup(&self.options_path(), &plan_options())
     }
+
+    /// O arquivo do menu F10 (`data\7952987A\settings.ini`).
+    pub fn settings_path(&self) -> PathBuf {
+        self.root.join("data").join("7952987A").join("settings.ini")
+    }
+
+    /// Guarda de cada jeito de jogar: `settings.ini.perfil-pc` / `settings.ini.perfil-meu`.
+    fn perfil_path(&self, pc: bool) -> PathBuf {
+        self.settings_path().with_file_name(if pc { "settings.ini.perfil-pc" } else { "settings.ini.perfil-meu" })
+    }
+    fn marca_path(&self) -> PathBuf {
+        self.settings_path().with_file_name("flamingo-perfil.txt")
+    }
+
+    /// Antes de abrir a CNF: o `settings.ini` vira o do botão. Botão PC = [`RECOMENDADAS_CNF`] (na
+    /// primeira vez); Series S/X = o da pessoa. O que mudar no F10 fica guardado no jeito em que
+    /// estava jogando: trocar de botão guarda o atual e põe o outro no lugar.
+    pub fn usar_perfil(&self, pc: bool) -> io::Result<()> {
+        let live = self.settings_path();
+        let marca = self.marca_path();
+        let atual_pc = std::fs::read_to_string(&marca).is_ok_and(|t| t.trim() == "pc");
+        if atual_pc == pc {
+            if pc && !live.is_file() {
+                if let Some(dir) = live.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                return std::fs::write(&live, recomendadas());
+            }
+            return Ok(());
+        }
+        if let Some(dir) = live.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Guarda o jeito que estava. Sem arquivo (o jogo ainda não gravou): a guarda também some.
+        let guarda = self.perfil_path(atual_pc);
+        if live.is_file() {
+            std::fs::copy(&live, &guarda)?;
+        } else if guarda.is_file() {
+            std::fs::remove_file(&guarda)?;
+        }
+        let vez = self.perfil_path(pc);
+        if vez.is_file() {
+            std::fs::copy(&vez, &live)?;
+        } else if pc {
+            std::fs::write(&live, recomendadas())?;
+        } else if live.is_file() {
+            std::fs::remove_file(&live)?;
+        }
+        std::fs::write(&marca, if pc { "pc" } else { "meu" })
+    }
 }
+
+/// O `settings.ini` do botão PC na primeira vez (o jogo completa o resto com o padrão dele).
+fn recomendadas() -> String {
+    RECOMENDADAS_CNF.iter().map(|(k, v)| format!("{k} = {v}\r\n")).collect()
+}
+
+/// As do F10 que deixaram a CNF 1.3 melhor numa RX 6600 (8 GB): tela sem borda, geração de quadros
+/// 2x pelo FSR, sem TAA e sem motion blur, texturas um nível abaixo (a memória da placa enchia).
+/// Os efeitos ficam no padrão do console do botão: baixá-los não deu FPS na cidade.
+pub const RECOMENDADAS_CNF: &[(&str, &str)] = &[
+    ("borderless", "on"),
+    ("frame_generation", "2x"),
+    ("frame_generator", "fsr"),
+    ("taa", "0"),
+    ("motion_blur", "off"),
+    ("texture_detail", "1 level down"),
+];
 
 pub(crate) fn write_with_backup(path: &Path, pairs: &[(String, String)]) -> io::Result<()> {
     let mut file = if path.is_file() {
@@ -246,6 +313,46 @@ pub(crate) fn write_with_backup(path: &Path, pairs: &[(String, String)]) -> io::
 #[cfg(test)]
 mod options_tests {
     use super::*;
+
+    #[test]
+    fn botao_pc_e_os_do_console_guardam_cada_um_o_seu_f10() {
+        let d = tempfile::tempdir().unwrap();
+        let l = LarpInstall { root: d.path().to_path_buf() };
+        let ler = || std::fs::read_to_string(l.settings_path()).ok();
+        let meu = "; f10\nframe_generation = off\nreflection_quality = high\n";
+        std::fs::create_dir_all(l.settings_path().parent().unwrap()).unwrap();
+        std::fs::write(l.settings_path(), meu).unwrap();
+        // Series S/X sem nunca ter usado o PC: nada muda.
+        l.usar_perfil(false).unwrap();
+        assert_eq!(ler().as_deref(), Some(meu));
+        // PC: as recomendadas.
+        l.usar_perfil(true).unwrap();
+        let pc = ler().unwrap();
+        assert!(pc.contains("texture_detail = 1 level down") && pc.contains("frame_generation = 2x"), "{pc}");
+        assert!(!pc.contains("reflection_quality"), "{pc}");
+        // Ajuste no F10 jogando no PC fica no PC.
+        let pc_mexido = format!("{pc}motion_blur = on\r\n");
+        std::fs::write(l.settings_path(), &pc_mexido).unwrap();
+        l.usar_perfil(true).unwrap();
+        assert_eq!(ler().as_deref(), Some(pc_mexido.as_str()));
+        // De volta ao console: o da pessoa, intacto.
+        l.usar_perfil(false).unwrap();
+        assert_eq!(ler().as_deref(), Some(meu));
+        // E o PC volta com o ajuste dele.
+        l.usar_perfil(true).unwrap();
+        assert_eq!(ler().as_deref(), Some(pc_mexido.as_str()));
+    }
+
+    #[test]
+    fn botao_pc_sem_arquivo_ainda_e_volta_sem_arquivo() {
+        let d = tempfile::tempdir().unwrap();
+        let l = LarpInstall { root: d.path().to_path_buf() };
+        l.usar_perfil(true).unwrap();
+        assert!(std::fs::read_to_string(l.settings_path()).unwrap().contains("taa = 0"));
+        // A pessoa nunca tinha arquivo: no console volta a não ter (o jogo usa o padrão).
+        l.usar_perfil(false).unwrap();
+        assert!(!l.settings_path().exists());
+    }
 
     fn opt<'a>(w: &'a [(String, String)], k: &str) -> Option<&'a str> {
         w.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
