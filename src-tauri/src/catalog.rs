@@ -38,7 +38,8 @@ pub const CNF: BuildSource = BuildSource {
     // O repositório antigo (gamingwithhomie/larp) redireciona para cá.
     repo: "larpcity/larp",
     prerelease: true,
-    asset: |n| n.ends_with("-windows-amd-FULL.zip"),
+    // Até a 1.2.x a AMD só saía como pré-lançamento; desde a 1.3.0 sai na normal. As -rc são testes.
+    asset: |n| n.ends_with("-windows-amd-FULL.zip") && !n.contains("-rc."),
     kind: crate::builds::Kind::Cnf,
 };
 
@@ -112,6 +113,17 @@ mod tests {
           {"tag_name":"v8-amd-8.8","prerelease":false,"assets":[{"name":"larp-amd-fix-8.8.zip","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
         let r = parse_releases(json).unwrap();
         assert_eq!(latest(&r, &LARP_AMD).unwrap().0.tag, "v8-amd-8.8");
+    }
+
+    #[test]
+    fn cnf_skips_release_candidates() {
+        let json = r#"[
+          {"tag_name":"v1.3.1-amd-rc.1","prerelease":true,"assets":[{"name":"larp-v1.3.1-amd-rc.1-windows-amd-FULL.zip","size":1,"digest":"sha256:aa","browser_download_url":"https://x"}]},
+          {"tag_name":"v1.3.0","prerelease":false,"assets":[{"name":"larp-v1.3.0-windows-FULL.zip","size":1,"digest":"sha256:cc","browser_download_url":"https://z"},{"name":"larp-v1.3.0-amd-windows-amd-FULL.zip","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
+        let r = parse_releases(json).unwrap();
+        let (rel, asset) = latest(&r, &CNF).unwrap();
+        assert_eq!(rel.tag, "v1.3.0");
+        assert_eq!(asset.name, "larp-v1.3.0-amd-windows-amd-FULL.zip");
     }
 
     #[test]

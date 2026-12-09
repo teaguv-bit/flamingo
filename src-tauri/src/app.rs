@@ -398,8 +398,10 @@ pub fn install_error_text(e: &std::io::Error) -> String {
 /// GitHub (mais nova primeiro). Tag desconhecida ou build própria: nada de "Atualizar".
 fn is_newer(releases: &[Release], latest: &str, installed: Option<&str>) -> bool {
     let pos = |t: &str| releases.iter().position(|r| r.tag == t);
-    match (installed.and_then(pos), pos(latest)) {
-        (Some(i), Some(l)) => i > l,
+    match (installed.map(|t| (t, pos(t))), pos(latest)) {
+        (Some((_, Some(i))), Some(l)) => i > l,
+        // A instalada já saiu da página (a API traz só as mais novas): é mais velha que todas.
+        (Some((t, None)), Some(_)) => t != latest,
         _ => false,
     }
 }
@@ -1313,6 +1315,16 @@ mod tests {
         let a = alvo(Canal::MaisNova, LARP_ID, Some(&lista(TAG_45)), &rels()).unwrap();
         assert_eq!(a.tag, TAG_451);
         assert!(!a.estavel);
+    }
+
+    #[test]
+    fn instalada_fora_da_pagina_e_mais_velha() {
+        let r = rels();
+        assert!(is_newer(&r, TAG_451, Some("v1.2.4-amd")));
+        assert!(is_newer(&r, TAG_451, Some(TAG_45)));
+        assert!(!is_newer(&r, TAG_451, Some(TAG_451)));
+        assert!(!is_newer(&r, TAG_451, None));
+        assert!(!is_newer(&[], TAG_451, Some("v1.2.4-amd")));
     }
 
     #[test]

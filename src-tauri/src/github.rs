@@ -110,9 +110,9 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
-/// `GET https://api.github.com/repos/<repo>/releases?per_page=10`.
+/// `GET https://api.github.com/repos/<repo>/releases?per_page=30`.
 pub fn fetch_releases(repo: &str) -> Result<Vec<Release>, String> {
-    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=10");
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
     let mut resp = agent()
         .get(&url)
         .header("User-Agent", "Flamingo")
