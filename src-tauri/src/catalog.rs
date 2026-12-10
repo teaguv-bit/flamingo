@@ -43,6 +43,16 @@ pub const CNF: BuildSource = BuildSource {
     kind: crate::builds::Kind::Cnf,
 };
 
+/// A última versão de teste (-rc) da CNF, numa pasta e num item só dela: a CNF normal não muda.
+pub const CNF_TESTE: BuildSource = BuildSource {
+    id: "cnf-teste",
+    nome: "CNF (versão de teste)",
+    repo: "larpcity/larp",
+    prerelease: true,
+    asset: |n| n.ends_with("-windows-amd-FULL.zip") && n.contains("-rc."),
+    kind: crate::builds::Kind::Cnf,
+};
+
 pub const DARNER: BuildSource = BuildSource {
     id: "darner",
     nome: "Darner",
@@ -63,7 +73,7 @@ pub const BOGDY: BuildSource = BuildSource {
     kind: crate::builds::Kind::Bogdy,
 };
 
-pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &DARNER, &BOGDY];
+pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &CNF_TESTE, &DARNER, &BOGDY];
 
 pub fn by_id(id: &str) -> Option<&'static BuildSource> {
     ALL.iter().copied().find(|b| b.id == id)
@@ -124,6 +134,19 @@ mod tests {
         let (rel, asset) = latest(&r, &CNF).unwrap();
         assert_eq!(rel.tag, "v1.3.0");
         assert_eq!(asset.name, "larp-v1.3.0-amd-windows-amd-FULL.zip");
+    }
+
+    #[test]
+    fn cnf_teste_takes_only_release_candidates() {
+        let json = r#"[
+          {"tag_name":"v1.3.1-rc.3","prerelease":true,"assets":[{"name":"larp-v1.3.1-rc.3-windows-FULL.zip","size":1,"digest":"sha256:dd","browser_download_url":"https://w"}]},
+          {"tag_name":"v1.3.1-amd-rc.3","prerelease":true,"assets":[{"name":"larp-v1.3.1-amd-rc.3-windows-amd-UPDATE.zip","size":1,"digest":"sha256:ee","browser_download_url":"https://u"},{"name":"larp-v1.3.1-amd-rc.3-windows-amd-FULL.zip","size":1,"digest":"sha256:aa","browser_download_url":"https://x"}]},
+          {"tag_name":"v1.3.0","prerelease":false,"assets":[{"name":"larp-v1.3.0-amd-windows-amd-FULL.zip","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
+        let r = parse_releases(json).unwrap();
+        let (rel, asset) = latest(&r, &CNF_TESTE).unwrap();
+        assert_eq!(rel.tag, "v1.3.1-amd-rc.3");
+        assert_eq!(asset.name, "larp-v1.3.1-amd-rc.3-windows-amd-FULL.zip");
+        assert_eq!(latest(&r, &CNF).unwrap().0.tag, "v1.3.0");
     }
 
     #[test]

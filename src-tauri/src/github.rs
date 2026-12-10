@@ -129,6 +129,10 @@ pub fn display_version(tag: &str) -> String {
         return v.to_owned();
     }
     match tag.rfind("-amd-") {
+        // "v1.3.1-amd-rc.3": o número vem antes ("1.3.1-rc.3").
+        Some(i) if !tag[i + 5..].starts_with(|c: char| c.is_ascii_digit()) => {
+            format!("{}-{}", tag[..i].trim_start_matches('v'), &tag[i + 5..])
+        }
         Some(i) => tag[i + 5..].to_owned(),
         None => tag.trim_start_matches('v').to_owned(),
     }
@@ -198,6 +202,7 @@ mod tests {
         // desde a 4.6 a tag é só "amd-4.6"
         assert_eq!(display_version("amd-4.6"), "4.6");
         assert_eq!(display_version("v3.6"), "3.6");
+        assert_eq!(display_version("v1.3.1-amd-rc.3"), "1.3.1-rc.3");
         assert_eq!(display_version("v2026.12.04.01"), "2026.12.04.01");
     }
 }
