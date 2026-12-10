@@ -182,14 +182,19 @@ impl Install {
                 let (exe, args) = bogdy::launch_command(&b.root, preset, game);
                 Ok(LaunchSpec { exe, args, env: vec![], cwd: b.root.clone(), log: None })
             }
-            Install::Darner(r) => Ok(LaunchSpec {
-                exe: r.root.join(darner::EXE),
-                args: darner::args(preset, game, c),
-                env: vec![],
-                cwd: r.root.clone(),
-                // A saída de console do darner.exe (o log de verdade ele mesmo grava em logs\).
-                log: Some(r.logs_dir().join("flamingo-saida.txt")),
-            }),
+            Install::Darner(r) => {
+                let exe = r.root.join(darner::EXE);
+                let (args, env) =
+                    if darner::base_nova(&exe) { darner::run_args(preset, game, c) } else { (darner::args(preset, game, c), vec![]) };
+                Ok(LaunchSpec {
+                    exe,
+                    args,
+                    env,
+                    cwd: r.root.clone(),
+                    // A saída de console do darner.exe (o log de verdade ele mesmo grava em logs\).
+                    log: Some(r.logs_dir().join("flamingo-saida.txt")),
+                })
+            }
             Install::Revictory(r) => Ok(LaunchSpec {
                 exe: r.root.join(revictory::EXE),
                 args: revictory::args(preset, game),

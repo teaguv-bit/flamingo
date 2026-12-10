@@ -53,6 +53,34 @@ pub fn newest_play_log(logs: &Path) -> Option<PathBuf> {
         .max()
 }
 
+/// A base nova do Darner (v2026.12.10.01 em diante) não tem mais `play`/`--set`: abre com
+/// `run "<jogo>" --console … --execute` e lê as escolhas de variáveis de ambiente.
+pub fn base_nova(exe: &Path) -> bool {
+    const MARCA: &[u8] = b"--console series-s";
+    std::fs::read(exe).map(|b| b.windows(MARCA.len()).any(|w| w == MARCA)).unwrap_or(false)
+}
+
+/// Base nova: argumentos e variáveis de ambiente.
+pub fn run_args(preset: Preset, game: &Path, c: &Escolha) -> (Vec<OsString>, Vec<(String, OsString)>) {
+    let console = if preset == Preset::SeriesX { "series-x" } else { "series-s" };
+    let a: Vec<OsString> = vec![
+        "run".into(),
+        game.join("game_scarlett_master.exe").into_os_string(),
+        "--console".into(),
+        console.into(),
+        "--execute".into(),
+    ];
+    let mut env: Vec<(String, OsString)> =
+        vec![("DARNER_UPDATE_CHECK".into(), "0".into()), ("DARNER_FIRST_START_PRELOAD".into(), "0".into())];
+    if let Some(p) = c.prompts.filter(|p| *p != "keys") {
+        env.push(("DARNER_PROMPTS".into(), p.into()));
+    }
+    if let Some(m) = c.mouse_sens {
+        env.push(("DARNER_MOUSE_SENS".into(), m.to_string().into()));
+    }
+    (a, env)
+}
+
 /// `play "<jogo>" --set …`: o console do botão e as configurações do menu do Darner (`custom`).
 pub fn args(preset: Preset, game: &Path, c: &Escolha) -> Vec<OsString> {
     let mut a: Vec<OsString> = vec!["play".into(), game.join("game_scarlett_master.exe").into_os_string()];
@@ -111,6 +139,30 @@ mod tests {
         let v = sets(&args(Preset::SeriesX, Path::new("g"), &c));
         assert!(v.contains(&"DARNER_PROMPTS=playstation".to_string()));
         assert!(v.contains(&"DARNER_MOUSE_SENS=0.003".to_string()));
+    }
+
+    #[test]
+    fn new_base_uses_run_and_env() {
+        let c = Escolha { prompts: Some("playstation"), mouse_sens: Some(0.003) };
+        let (a, env) = run_args(Preset::SeriesX, Path::new(r"C:\G"), &c);
+        assert_eq!(a, ["run", r"C:\G\game_scarlett_master.exe", "--console", "series-x", "--execute"]);
+        let e: Vec<String> = env.iter().map(|(k, v)| format!("{k}={}", v.to_string_lossy())).collect();
+        assert_eq!(e, ["DARNER_UPDATE_CHECK=0", "DARNER_FIRST_START_PRELOAD=0", "DARNER_PROMPTS=playstation", "DARNER_MOUSE_SENS=0.003"]);
+        let (s, env) = run_args(Preset::SeriesS, Path::new("g"), &Escolha { prompts: Some("keys"), mouse_sens: None });
+        assert_eq!(s[3], "series-s");
+        assert_eq!(env.len(), 2);
+    }
+
+    #[test]
+    fn detects_new_base_by_its_exe() {
+        let d = tempfile::tempdir().unwrap();
+        let nova = d.path().join("nova.exe");
+        let velha = d.path().join("velha.exe");
+        std::fs::write(&nova, b"MZ..no --console (menu)--console series-x--console series-s--unimplemented").unwrap();
+        std::fs::write(&velha, b"MZ..play --set NAME=VALUE").unwrap();
+        assert!(base_nova(&nova));
+        assert!(!base_nova(&velha));
+        assert!(!base_nova(&d.path().join("nada.exe")));
     }
 
     #[test]
