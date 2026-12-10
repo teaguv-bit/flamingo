@@ -12,7 +12,7 @@ const when = (b) => {
  * Tela "Saves": para cada build instalada, abrir a pasta, fazer backup, restaurar um backup
  * e (só no PC do dono) carregar o save de teste do cais. `infos[id]` = saves_info.
  */
-export function renderSaves(el, builds, infos, { onOpen, onBackup, onRestore, onTestSave }) {
+export function renderSaves(el, builds, infos, { saveUnico, onSaveUnico, onOpen, onBackup, onRestore, onTestSave }) {
   const section = (b) => {
     const info = infos[b.id];
     if (!info) return '';
@@ -49,6 +49,11 @@ export function renderSaves(el, builds, infos, { onOpen, onBackup, onRestore, on
           <p class="page-lead">Os backups ficam só neste PC. Antes de restaurar, o Flamingo guarda os saves atuais num backup automático.</p>
         </div>
       </header>
+      <div class="set-row">
+        <div class="set-label"><span class="set-name">Um save só para todas as builds</span>
+          <span class="set-hint">Ao jogar, a build recebe o save da última que você jogou. Os saves que estavam nela vão para um backup antes.</span></div>
+        <label class="toggle"><input type="checkbox" data-save-unico ${saveUnico ? 'checked' : ''} /><span>${saveUnico ? 'Ligado' : 'Desligado'}</span></label>
+      </div>
       ${installed.length ? installed.map(section).join('') : '<p class="empty">Instale uma build para ver os saves aqui.</p>'}
     </section>`;
 
@@ -68,6 +73,11 @@ export function renderSaves(el, builds, infos, { onOpen, onBackup, onRestore, on
     b.addEventListener('click', busy(b, () => onRestore(b.dataset.restore, b.dataset.nome))),
   );
   el.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', busy(b, () => onTestSave(b.dataset.test))));
+  const unico = el.querySelector('[data-save-unico]');
+  unico.addEventListener('change', () => {
+    unico.nextElementSibling.textContent = unico.checked ? 'Ligado' : 'Desligado';
+    onSaveUnico(unico.checked);
+  });
   el.querySelectorAll('[data-open-saves]').forEach((b) => b.addEventListener('click', () => onOpen('saves', b.dataset.openSaves)));
   el.querySelectorAll('[data-open-backups]').forEach((b) => b.addEventListener('click', () => onOpen('backups', b.dataset.openBackups)));
 }

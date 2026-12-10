@@ -183,6 +183,8 @@ async fn play(window: tauri::WebviewWindow, id: String, preset: Preset) -> Resul
     }
     let dir = config::config_dir();
     let (install, _) = app::build_install(&dir, &id).ok_or("Essa build não está instalada.")?;
+    // Um save só: esta build recebe o save da última jogada (backup dos daqui antes).
+    app::save_unico_antes_de_jogar(&dir, &id, &backups_dir(), now_secs(), &launch::game_running)?;
     let cfg = config::Config::load(&dir);
     // Só consulta o controle se a escolha depender dele (Automático), e só para builds que usam.
     let conectado = match (cfg.controles.icones, install.kind()) {
@@ -255,6 +257,16 @@ fn versao_flamingo() -> &'static str {
 #[tauri::command]
 fn get_auto_atualizar() -> bool {
     config::Config::load(&config::config_dir()).auto_atualizar
+}
+
+#[tauri::command]
+fn get_save_unico() -> bool {
+    config::Config::load(&config::config_dir()).save_unico
+}
+
+#[tauri::command]
+fn set_save_unico(ligado: bool) -> Result<(), String> {
+    app::set_save_unico(&config::config_dir(), ligado)
 }
 
 #[tauri::command]
@@ -417,6 +429,8 @@ pub fn run() {
             versao_flamingo,
             get_auto_atualizar,
             set_auto_atualizar,
+            get_save_unico,
+            set_save_unico,
             atualizar_flamingo,
             trocar_versao,
             resetar_shaders,

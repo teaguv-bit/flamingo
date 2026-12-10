@@ -57,6 +57,12 @@ pub struct Config {
     /// Builds e o próprio Flamingo se atualizam sozinhos (com o jogo fechado).
     #[serde(default = "sim")]
     pub auto_atualizar: bool,
+    /// Um save só: ao jogar uma build, ela recebe o save da última build jogada (com backup antes).
+    #[serde(default = "sim")]
+    pub save_unico: bool,
+    /// A última build que abriu o jogo (ou recebeu saves pela tela Saves).
+    #[serde(default)]
+    pub ultima_jogada: Option<String>,
     /// Última versão do Flamingo instalada pela atualização (o automático não tenta de novo).
     #[serde(default)]
     pub ultima_tentativa: Option<String>,
@@ -81,6 +87,8 @@ impl Default for Config {
             controles: Default::default(),
             save_de_teste: None,
             auto_atualizar: true,
+            save_unico: true,
+            ultima_jogada: None,
             ultima_tentativa: None,
             serie_estaveis: 0,
             builds: Default::default(),

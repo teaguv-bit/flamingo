@@ -469,7 +469,80 @@ fn load_from(cfg: &Path, id: &str, backups: &Path, from: &Path, now: u64, runnin
         return Err("Feche o jogo antes de trocar os saves.".into());
     }
     let saves = saves_of(cfg, id)?;
-    crate::saves::restore(from, &saves, backups, id, now).map(|_| ()).map_err(saves_error)
+    crate::saves::restore(from, &saves, backups, id, now).map_err(saves_error)?;
+    // Com um save só, o que foi carregado aqui é o que segue para as outras builds.
+    marcar_jogada(cfg, id)
+}
+
+fn marcar_jogada(config_dir: &Path, id: &str) -> Result<(), String> {
+    let _lock = config_lock();
+    let mut cfg = Config::load(config_dir);
+    if cfg.ultima_jogada.as_deref() == Some(id) {
+        return Ok(());
+    }
+    cfg.ultima_jogada = Some(id.to_owned());
+    cfg.save(config_dir).map_err(|e| e.to_string())
+}
+
+pub fn set_save_unico(config_dir: &Path, ligado: bool) -> Result<(), String> {
+    let _lock = config_lock();
+    let mut cfg = Config::load(config_dir);
+    cfg.save_unico = ligado;
+    if ligado {
+        // Religado: a próxima partida parte do save mais novo, não de uma build de antes.
+        cfg.ultima_jogada = None;
+    }
+    cfg.save(config_dir).map_err(|e| e.to_string())
+}
+
+/// Um save só: antes de jogar `id`, traz os saves da última build jogada (ou, sem registro, os
+/// mais novos entre as builds), guardando antes os de `id` num backup. Devolve de qual build veio.
+pub fn save_unico_antes_de_jogar(
+    config_dir: &Path,
+    id: &str,
+    backups: &Path,
+    now: u64,
+    running: &dyn Fn() -> bool,
+) -> Result<Option<String>, String> {
+    let _lock = saves_lock();
+    let cfg = Config::load(config_dir);
+    if !cfg.save_unico {
+        return Ok(None);
+    }
+    if running() {
+        return Err("O jogo já está aberto.".into());
+    }
+    let destino = saves_of(config_dir, id)?;
+    let com_saves = |p: &Path| crate::saves::newest(p).is_some();
+    let da_ultima = cfg
+        .ultima_jogada
+        .as_deref()
+        .filter(|u| *u != id)
+        .and_then(|u| saves_of(config_dir, u).ok().filter(|p| com_saves(p)).map(|p| (u.to_owned(), p)));
+    let origem = match (&cfg.ultima_jogada, da_ultima) {
+        (_, Some(o)) => Some(o),
+        // A última jogada foi esta mesma: nada a trazer.
+        (Some(u), None) if u == id => None,
+        // Sem registro (ou a build de antes sumiu): a de saves mais novos, se forem mais novos que os daqui.
+        _ => cfg
+            .builds
+            .keys()
+            .filter(|k| k.as_str() != id)
+            .filter_map(|k| saves_of(config_dir, k).ok().and_then(|p| crate::saves::newest(&p).map(|t| (t, k.clone(), p))))
+            .max_by_key(|(t, _, _)| *t)
+            .filter(|(t, _, _)| Some(*t) > crate::saves::newest(&destino))
+            .map(|(_, k, p)| (k, p)),
+    };
+    let veio = match origem {
+        Some((k, p)) if p != destino => {
+            crate::saves::restore(&p, &destino, backups, id, now).map_err(saves_error)?;
+            Some(k)
+        }
+        _ => None,
+    };
+    drop(_lock);
+    marcar_jogada(config_dir, id)?;
+    Ok(veio)
 }
 
 /// Fase mostrada na barra de progresso.
@@ -1515,6 +1588,87 @@ mod tests {
         assert!(info.tem_saves);
         assert_eq!(info.backups.len(), 2, "o backup feito + o automático");
         assert!(!info.save_de_teste);
+    }
+
+    /// Duas builds (larp-amd e CNF) com um save cada; devolve as pastas de saves.
+    fn duas_builds(d: &Path, cfg: &Path) -> (PathBuf, PathBuf) {
+        let l = fake_larp(&d.join("l"), None);
+        let c = fake_larp(&d.join("c"), None);
+        let mut conf = Config::load(cfg);
+        conf.builds.insert(LARP_ID.into(), BuildEntry::new(l.root.clone(), UserSettings::nosso_melhor_larp()));
+        conf.builds.insert(CNF_ID.into(), BuildEntry::new(c.root.clone(), UserSettings::nosso_melhor_larp()));
+        conf.save(cfg).unwrap();
+        let sl = l.root.join("data/7952987A/saves");
+        let sc = c.root.join("data/7952987A/saves");
+        for (s, txt) in [(&sl, "larp"), (&sc, "cnf")] {
+            std::fs::create_dir_all(s.join("0009000000000001")).unwrap();
+            std::fs::write(s.join("0009000000000001/S"), txt).unwrap();
+        }
+        (sl, sc)
+    }
+
+    fn ler(s: &Path) -> String {
+        std::fs::read_to_string(s.join("0009000000000001/S")).unwrap()
+    }
+
+    #[test]
+    fn save_unico_leva_o_save_da_ultima_build_jogada() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let bk = d.path().join("bk");
+        let (sl, sc) = duas_builds(d.path(), &cfg);
+        set_save_unico(&cfg, true).unwrap();
+        marcar_jogada(&cfg, CNF_ID).unwrap();
+        // Jogou na CNF; agora abre o larp-amd: ele recebe o save da CNF e o dele vai para backup.
+        let veio = save_unico_antes_de_jogar(&cfg, LARP_ID, &bk, 10, &|| false).unwrap();
+        assert_eq!(veio.as_deref(), Some(CNF_ID));
+        assert_eq!(ler(&sl), "cnf");
+        assert_eq!(ler(&sc), "cnf");
+        let b = crate::saves::list_backups(&bk, LARP_ID);
+        assert_eq!(b.len(), 1);
+        assert_eq!(ler(&bk.join(LARP_ID).join(&b[0].nome)), "larp");
+        // Jogou no larp-amd: a CNF recebe o progresso de lá.
+        std::fs::write(sl.join("0009000000000001/S"), "progresso").unwrap();
+        save_unico_antes_de_jogar(&cfg, CNF_ID, &bk, 20, &|| false).unwrap();
+        assert_eq!(ler(&sc), "progresso");
+        // A mesma build de novo: nada muda e nada de backup novo.
+        assert_eq!(save_unico_antes_de_jogar(&cfg, CNF_ID, &bk, 30, &|| false).unwrap(), None);
+        assert_eq!(crate::saves::list_backups(&bk, CNF_ID).len(), 1);
+    }
+
+    #[test]
+    fn save_unico_desligado_ou_com_jogo_aberto_nao_mexe() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let bk = d.path().join("bk");
+        let (sl, _) = duas_builds(d.path(), &cfg);
+        marcar_jogada(&cfg, CNF_ID).unwrap();
+        assert!(save_unico_antes_de_jogar(&cfg, LARP_ID, &bk, 10, &|| true).is_err());
+        assert_eq!(ler(&sl), "larp");
+        set_save_unico(&cfg, false).unwrap();
+        marcar_jogada(&cfg, CNF_ID).unwrap();
+        assert_eq!(save_unico_antes_de_jogar(&cfg, LARP_ID, &bk, 10, &|| false).unwrap(), None);
+        assert_eq!(ler(&sl), "larp");
+        assert!(!bk.exists());
+    }
+
+    #[test]
+    fn save_unico_sem_registro_pega_o_mais_novo() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let bk = d.path().join("bk");
+        let (sl, sc) = duas_builds(d.path(), &cfg);
+        assert!(Config::load(&cfg).save_unico, "ligado por padrão");
+        let velho = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(sl.join("0009000000000001/S")).unwrap().set_modified(velho).unwrap();
+        // Sem registro: o larp-amd (mais velho) recebe o da CNF (mais novo)...
+        assert_eq!(save_unico_antes_de_jogar(&cfg, LARP_ID, &bk, 10, &|| false).unwrap().as_deref(), Some(CNF_ID));
+        assert_eq!(ler(&sl), "cnf");
+        // ...e restaurar um backup pela tela Saves faz dele o save que segue.
+        let nome = crate::saves::list_backups(&bk, LARP_ID)[0].nome.clone();
+        restore_saves(&cfg, LARP_ID, &bk, &nome, 20, &|| false).unwrap();
+        save_unico_antes_de_jogar(&cfg, CNF_ID, &bk, 30, &|| false).unwrap();
+        assert_eq!(ler(&sc), "larp");
     }
 
     #[test]

@@ -27,6 +27,8 @@ export const saveControles = (controles) => invoke('save_controles', { controles
 export const versaoFlamingo = () => invoke('versao_flamingo');
 export const getAutoAtualizar = () => invoke('get_auto_atualizar');
 export const setAutoAtualizar = (ligado) => invoke('set_auto_atualizar', { ligado });
+export const getSaveUnico = () => invoke('get_save_unico');
+export const setSaveUnico = (ligado) => invoke('set_save_unico', { ligado });
 export const atualizarFlamingo = (auto) => invoke('atualizar_flamingo', { auto });
 export const trocarVersao = (id, canal) => invoke('trocar_versao', { id, canal });
 export const resetarShaders = (id) => invoke('resetar_shaders', { id });

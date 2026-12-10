@@ -117,6 +117,19 @@ pub fn swap_in(new: &Path, saves: &Path, rename: &dyn Fn(&Path, &Path) -> io::Re
     Ok(())
 }
 
+/// O arquivo mais recente da pasta (subpastas incluídas). Sem arquivos: None.
+pub fn newest(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut best = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let Ok(t) = e.file_type() else { continue };
+        let m = if t.is_dir() { newest(&e.path()) } else { e.metadata().and_then(|m| m.modified()).ok() };
+        if m > best {
+            best = m;
+        }
+    }
+    best
+}
+
 /// Troca os saves pelos de `from` (um backup ou o save de teste). Antes guarda os atuais num
 /// backup automático, que é devolvido (None se ainda não havia saves).
 pub fn restore(from: &Path, saves: &Path, backups: &Path, id: &str, now: u64) -> io::Result<Option<PathBuf>> {

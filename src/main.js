@@ -138,8 +138,11 @@ async function drawSaves() {
         infos[b.id] = await api.savesInfo(b.id).catch(() => null);
       }),
   );
+  const saveUnico = await api.getSaveUnico().catch(() => true);
   if (active.kind !== 'saves') return;
   renderSaves(mainEl, state.builds, infos, {
+    saveUnico,
+    onSaveUnico: (ligado) => api.setSaveUnico(ligado).catch((e) => showToast(String(e), 'error')),
     onOpen: (kind, id) => api.openPath(kind, id).catch((e) => showToast(String(e), 'error')),
     onBackup: async (id) => {
       try {

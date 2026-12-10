@@ -1,6 +1,6 @@
 [package]
 name = "flamingo"
-version = "0.5.6"
+version = "0.5.7"
 description = "Flamingo: launcher simples para as builds de GTA VI no PC"
 edition = "2024"
 rust-version = "1.92"
