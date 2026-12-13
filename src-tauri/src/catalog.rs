@@ -93,7 +93,17 @@ pub const MINIXS: BuildSource = BuildSource {
     kind: crate::builds::Kind::MiniXs,
 };
 
-pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &CNF_TESTE, &DARNER, &BOGDY, &CLANCY, &MINIXS];
+pub const VODKA: BuildSource = BuildSource {
+    id: "vodka",
+    nome: "VODKA",
+    repo: "skuza-oss/vodka",
+    prerelease: false,
+    // vodka-win64.zip (o VODKA-Setup.exe é o instalador do launcher dele).
+    asset: |n| n.starts_with("vodka-") && n.ends_with(".zip"),
+    kind: crate::builds::Kind::Vodka,
+};
+
+pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &CNF_TESTE, &DARNER, &BOGDY, &CLANCY, &MINIXS, &VODKA];
 
 pub fn by_id(id: &str) -> Option<&'static BuildSource> {
     ALL.iter().copied().find(|b| b.id == id)
@@ -184,6 +194,13 @@ mod tests {
           {"tag_name":"v2.2.0-rc.4","prerelease":true,"assets":[{"name":"MiniXS.exe","size":1,"digest":"sha256:aa","browser_download_url":"https://x"}]},
           {"tag_name":"v2.1.2","prerelease":false,"assets":[{"name":"MiniXS.exe","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
         assert_eq!(latest(&parse_releases(json).unwrap(), &MINIXS).unwrap().0.tag, "v2.1.2");
+    }
+
+    #[test]
+    fn vodka_takes_the_zip_not_the_setup() {
+        assert!((VODKA.asset)("vodka-win64.zip"));
+        assert!(!(VODKA.asset)("VODKA-Setup.exe"));
+        assert!(!(VODKA.asset)("SHA256SUMS.txt"));
     }
 
     #[test]

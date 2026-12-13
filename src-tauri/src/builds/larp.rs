@@ -25,11 +25,22 @@ pub enum ScarlettResult {
 /// Pastas onde o Flamingo procura instalações já existentes.
 const SEARCH_ROOTS: &[&str] = &[r"C:\Games\Flamingo\builds"];
 
+/// O script que abre o jogo: `bin\launch.ps1`, ou `bin\launch2.ps1` (larp-amd 4.7 em diante).
+pub fn launch_script(root: &Path) -> PathBuf {
+    let bin = root.join("bin");
+    let antigo = bin.join("launch.ps1");
+    let novo = bin.join("launch2.ps1");
+    if !antigo.is_file() && novo.is_file() {
+        novo
+    } else {
+        antigo
+    }
+}
+
 impl LarpInstall {
-    /// Uma pasta é um larp se tiver `bin\larp.exe` e `bin\launch.ps1`.
+    /// Uma pasta é um larp se tiver `bin\larp.exe` e o script de abrir (`launch.ps1` ou `launch2.ps1`).
     pub fn detect(root: &Path) -> Option<LarpInstall> {
-        let bin = root.join("bin");
-        (bin.join("larp.exe").is_file() && bin.join("launch.ps1").is_file())
+        (root.join("bin").join("larp.exe").is_file() && launch_script(root).is_file())
             .then(|| LarpInstall { root: root.to_path_buf() })
     }
 
@@ -122,6 +133,20 @@ mod tests {
         let root = fake_larp(d.path(), "larp-amd-4.5.1");
         let l = LarpInstall::detect(&root).unwrap();
         assert_eq!(l.version(), "4.5.1");
+    }
+
+    #[test]
+    fn detects_larp_amd_47_with_launch2() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("larp-amd-4.7.3");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/larp.exe"), "x").unwrap();
+        assert!(LarpInstall::detect(&root).is_none());
+        std::fs::write(root.join("bin/launch2.ps1"), "x").unwrap();
+        assert!(LarpInstall::detect(&root).is_some());
+        assert_eq!(launch_script(&root), root.join("bin").join("launch2.ps1"));
+        let (_, args) = crate::launch::launch_command(&root, crate::model::Preset::SeriesS);
+        assert!(args.iter().any(|a| a.ends_with("launch2.ps1")));
     }
 
     #[test]
@@ -223,7 +248,7 @@ impl LarpInstall {
     /// Ícones dos botões (`auto`, `playstation`, `xbox`, `keys`; None = `auto`). O larp-amd lê `prompts`
     /// do options.ini desde a 4.6; a 4.5.1 recusa chave que não conhece, então nela nada muda.
     pub fn usar_icones_larp(&self, prompts: Option<&str>) -> io::Result<()> {
-        let launch = std::fs::read_to_string(self.root.join("bin").join("launch.ps1"))?;
+        let launch = std::fs::read_to_string(launch_script(&self.root))?;
         if !launch.contains("prompts = 'auto'") {
             return Ok(());
         }
@@ -233,7 +258,7 @@ impl LarpInstall {
     /// A CNF fixa `$env:LARP_PROMPTS = 'auto'` no próprio launch.ps1 (e apaga qualquer LARP_ de fora):
     /// o Flamingo troca essa linha pela escolha da tela Controles. Sem a linha, nada muda.
     pub fn usar_icones_cnf(&self, prompts: Option<&str>) -> io::Result<()> {
-        let path = self.root.join("bin").join("launch.ps1");
+        let path = launch_script(&self.root);
         let texto = std::fs::read_to_string(&path)?;
         let nova = format!("$env:LARP_PROMPTS = '{}'", prompts.unwrap_or("auto"));
         let mut mudou = false;

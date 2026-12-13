@@ -735,6 +735,12 @@ pub fn install_build(
                 Ok(target.clone())
             })
         }
+        // Dados do VODKA em %LOCALAPPDATA%\\vodka: nada a trazer; D3D12\\ e fsr\\ de outra build.
+        Kind::Vodka => install::install_zip(&file, &target, &|p| crate::builds::vodka::VodkaInstall::detect(p).is_some()).map(|_| {
+            let anterior: Vec<&Path> = ativa.as_deref().into_iter().collect();
+            avisar_dependencias(install::completar_dependencias(&target, &builds_dir, &anterior));
+            target.clone()
+        }),
         // Dados do MiniXS em %LOCALAPPDATA%\minixs: nada a trazer; D3D12\ e fsr\ de outra build.
         Kind::MiniXs => {
             install::install_single_exe(&file, &target, crate::builds::minixs::EXE, &a.tag).map(|_| {

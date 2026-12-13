@@ -8,6 +8,7 @@ pub mod darner;
 pub mod larp;
 pub mod minixs;
 pub mod revictory;
+pub mod vodka;
 
 use crate::controller::Escolha;
 use crate::model::Preset;
@@ -27,6 +28,7 @@ pub enum Kind {
     Bogdy,
     Clancy,
     MiniXs,
+    Vodka,
 }
 
 impl Kind {
@@ -57,6 +59,7 @@ pub enum Install {
     Bogdy(bogdy::BogdyInstall),
     Clancy(clancy::ClancyInstall),
     MiniXs(minixs::MiniXsInstall),
+    Vodka(vodka::VodkaInstall),
 }
 
 /// Como iniciar o jogo: programa, argumentos, variáveis e para onde vai a saída.
@@ -80,6 +83,7 @@ impl Install {
             Kind::Bogdy => bogdy::BogdyInstall::detect(root).map(Install::Bogdy),
             Kind::Clancy => clancy::ClancyInstall::detect(root).map(Install::Clancy),
             Kind::MiniXs => minixs::MiniXsInstall::detect(root).map(Install::MiniXs),
+            Kind::Vodka => vodka::VodkaInstall::detect(root).map(Install::Vodka),
         }
     }
     /// Os botões de jogar que essa build tem.
@@ -95,6 +99,7 @@ impl Install {
             Install::Bogdy(_) => Kind::Bogdy,
             Install::Clancy(_) => Kind::Clancy,
             Install::MiniXs(_) => Kind::MiniXs,
+            Install::Vodka(_) => Kind::Vodka,
         }
     }
     pub fn root(&self) -> &Path {
@@ -105,6 +110,7 @@ impl Install {
             Install::Bogdy(b) => &b.root,
             Install::Clancy(c) => &c.root,
             Install::MiniXs(m) => &m.root,
+            Install::Vodka(v) => &v.root,
         }
     }
     pub fn version(&self) -> String {
@@ -116,6 +122,7 @@ impl Install {
             Install::Bogdy(b) => b.version(),
             Install::Clancy(c) => c.version(),
             Install::MiniXs(m) => m.version(),
+            Install::Vodka(v) => v.version(),
         }
     }
     pub fn installed_tag(&self) -> Option<String> {
@@ -127,7 +134,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => l.set_game_dir(dir),
             // O ReVictory recebe o exe do jogo na linha de comando.
             // ReVictory e Darner recebem o jogo na linha de comando; a Bogdy, o script dela.
-            Install::Revictory(_) | Install::Darner(_) | Install::Bogdy(_) | Install::Clancy(_) | Install::MiniXs(_) => Ok(()),
+            Install::Revictory(_) | Install::Darner(_) | Install::Bogdy(_) | Install::Clancy(_) | Install::MiniXs(_) | Install::Vodka(_) => Ok(()),
         }
     }
     pub fn last_session(&self) -> SessionSummary {
@@ -140,6 +147,7 @@ impl Install {
             Install::Bogdy(b) => b.newest_log().map(|p| crate::session::summarize_file(&p)).unwrap_or_default(),
             Install::Clancy(c) => crate::session::summarize_file(&c.log_path()),
             Install::MiniXs(m) => crate::session::summarize_file(&m.log_path()),
+            Install::Vodka(v) => crate::session::summarize_file(&v.log_path()),
         }
     }
     pub fn shaders_prontos(&self) -> bool {
@@ -151,6 +159,7 @@ impl Install {
             Install::Bogdy(b) => b.cache_dir().join("pipelines"),
             Install::Clancy(c) => c.cache_dir().join("pipelines"),
             Install::MiniXs(m) => m.cache_dir().join("pipelines"),
+            Install::Vodka(v) => v.cache_dir().join("pipelines"),
         };
         std::fs::read_dir(cache).map(|mut d| d.next().is_some()).unwrap_or(false)
     }
@@ -162,6 +171,7 @@ impl Install {
             Install::Bogdy(b) => b.data_dir(),
             Install::Clancy(c) => c.data_dir(),
             Install::MiniXs(m) => m.data_dir(),
+            Install::Vodka(v) => v.data_dir(),
         };
         data.join("7952987A").join("saves")
     }
@@ -173,6 +183,7 @@ impl Install {
             Install::Bogdy(b) => b.logs_dir(),
             Install::Clancy(c) => c.logs_dir(),
             Install::MiniXs(m) => m.logs_dir(),
+            Install::Vodka(v) => v.logs_dir(),
         }
     }
     /// Grava as correções da build e devolve como iniciar. `game` = pasta do jogo já validada.
@@ -230,6 +241,13 @@ impl Install {
                 env: minixs::plan_env(m, c),
                 cwd: m.root.clone(),
                 log: Some(m.log_path()),
+            }),
+            Install::Vodka(v) => Ok(LaunchSpec {
+                exe: v.root.join(vodka::EXE),
+                args: vodka::args(preset, game),
+                env: vodka::plan_env(v, c),
+                cwd: v.root.clone(),
+                log: Some(v.log_path()),
             }),
             Install::Revictory(r) => Ok(LaunchSpec {
                 exe: r.root.join(revictory::EXE),

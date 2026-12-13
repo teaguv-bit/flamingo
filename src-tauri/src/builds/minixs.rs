@@ -61,6 +61,7 @@ pub fn plan_env(i: &MiniXsInstall, c: &Escolha) -> Vec<(String, OsString)> {
     let mut env: Vec<(String, OsString)> = vec![
         ("LARP_DATA_DIR".into(), i.data_dir().into_os_string()),
         ("LARP_CACHE_DIR".into(), i.cache_dir().into_os_string()),
+        ("LARP_FSR_PATH".into(), i.root.join("fsr").into_os_string()),
     ];
     let mut set = |k: &str, v: &str| env.push((k.to_owned(), OsString::from(v)));
     set("LARP_DS_TRIGGERS", "1");

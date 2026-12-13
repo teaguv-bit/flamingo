@@ -7,7 +7,7 @@ use std::process::Child;
 
 /// Processos de jogo de qualquer build: se algum existir, nada é gravado nem iniciado.
 pub const GAME_PROCESSES: &[&str] =
-    &["larp.exe", "victory.exe", "darner.exe", "gta6.exe", "ReVictory-RDNA3.exe", "victory-amd.exe", "clancy.exe", "MiniXS.exe"];
+    &["larp.exe", "victory.exe", "darner.exe", "gta6.exe", "ReVictory-RDNA3.exe", "victory-amd.exe", "clancy.exe", "MiniXS.exe", "vodka.exe"];
 
 #[derive(Debug)]
 pub enum PlayError {
@@ -31,7 +31,7 @@ impl std::fmt::Display for PlayError {
 /// `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File <root>\bin\launch.ps1 [-SeriesS]`.
 /// Series S e PC (da CNF) usam o perfil Series S; Series X vai sem a flag.
 pub fn launch_command(root: &Path, preset: Preset) -> (PathBuf, Vec<String>) {
-    let script = root.join("bin").join("launch.ps1");
+    let script = crate::builds::larp::launch_script(root);
     let mut args: Vec<String> = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]
         .map(String::from)
         .into();

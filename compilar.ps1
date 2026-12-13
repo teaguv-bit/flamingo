@@ -7,7 +7,7 @@
 #      .\compilar.ps1 -Debug     -> app de teste (antes do npm run tauri dev)
 param([switch]$Release, [switch]$Debug, [string]$Filtro = '')
 $ErrorActionPreference = 'Stop'
-if (Get-Process -Name larp, victory, darner, gta6, ReVictory-RDNA3, victory-amd, clancy, MiniXS -ErrorAction SilentlyContinue) {
+if (Get-Process -Name larp, victory, darner, gta6, ReVictory-RDNA3, victory-amd, clancy, MiniXS, vodka -ErrorAction SilentlyContinue) {
     throw 'O jogo esta aberto. Feche antes de compilar.'
 }
 function Get-MaxCpu([string]$Tipo) {
