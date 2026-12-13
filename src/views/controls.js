@@ -45,7 +45,7 @@ export function renderControls(el, controles, controller, { onChange, onRefresh 
           <output>${c.sens_mouse}%</output>
         </div>
       </div>
-      <p class="set-note">Valem no ReVictory e no Darner (o Darner não tem ícones de teclado). No larp-amd e no CNF o próprio jogo escolhe os ícones, e a sensibilidade se ajusta nas opções do jogo.</p>
+      <p class="set-note">Valem no ReVictory, no Darner, na Clancy e no MiniXS (o Darner não tem ícones de teclado; na Clancy a sensibilidade fica no menu dela). No larp-amd e no CNF o próprio jogo escolhe os ícones, e a sensibilidade se ajusta nas opções do jogo.</p>
     </section>`;
 
   const seg = el.querySelector('.seg');

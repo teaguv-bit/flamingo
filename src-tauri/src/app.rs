@@ -574,7 +574,7 @@ fn trocar_para_pasta(config_dir: &Path, id: &str, pasta: PathBuf, backups: &Path
     let cfg = Config::load(config_dir);
     let kind = catalog::by_id(id).map(|s| s.kind);
     let ativa = cfg.builds.get(id).map(|e| e.path.clone()).filter(|p| p.is_dir());
-    if let (Some(Kind::Larp | Kind::Cnf), Some(de)) = (kind, ativa.as_deref()) {
+    if let (Some(Kind::Larp | Kind::Cnf | Kind::Clancy), Some(de)) = (kind, ativa.as_deref()) {
         install::trocar_dados(de, &pasta, backups, id, now).map_err(|e| {
             eprintln!("flamingo: troca de versão falhou: {e}");
             install_error_text(&e)
@@ -709,11 +709,40 @@ pub fn install_build(
         Kind::Revictory => {
             install::install_single_exe(&file, &target, crate::builds::revictory::EXE, &a.tag).map(|_| target.clone())
         }
-        // Dados da Bogdy em %LOCALAPPDATA%\VIctoryBogdy: nada a trazer; só o zip da versão.
+        // Dados da Bogdy em %LOCALAPPDATA%\VIctoryBogdy: nada a trazer; só o zip da versão (e o
+        // D3D12\ e o fsr\, se essa versão vier sem eles).
         Kind::Bogdy => install::install_zip(&file, &target, &|p| {
             crate::builds::bogdy::BogdyInstall::detect_with_home(p, PathBuf::new()).is_some()
         })
-        .map(|_| target.clone()),
+        .map(|_| {
+            let anterior: Vec<&Path> = ativa.as_deref().into_iter().collect();
+            avisar_dependencias(install::completar_dependencias(&target, &builds_dir, &anterior));
+            target.clone()
+        }),
+        // A Clancy guarda saves e cache na pasta da versão, como o larp: vêm da anterior. O zip não
+        // traz o Direct3D 12 nem o FSR (o launcher dela baixa): vêm de outra build instalada.
+        Kind::Clancy => {
+            let old = ativa.clone().filter(|p| crate::builds::clancy::ClancyInstall::detect(p).is_some());
+            install::install_zip(&file, &target, &|p| crate::builds::clancy::ClancyInstall::detect(p).is_some()).and_then(|_| {
+                if let Some(old) = &old {
+                    install::trazer_da_anterior(old, &target, install::CacheMode::Copy, a.recompila, &mut |feito, total| {
+                        progress(Fase::Copiando, feito, total)
+                    })?;
+                }
+                let anterior: Vec<PathBuf> = old.iter().map(|o| o.join("bin")).collect();
+                let anterior: Vec<&Path> = anterior.iter().map(PathBuf::as_path).collect();
+                avisar_dependencias(install::completar_dependencias(&target.join("bin"), &builds_dir, &anterior));
+                Ok(target.clone())
+            })
+        }
+        // Dados do MiniXS em %LOCALAPPDATA%\minixs: nada a trazer; D3D12\ e fsr\ de outra build.
+        Kind::MiniXs => {
+            install::install_single_exe(&file, &target, crate::builds::minixs::EXE, &a.tag).map(|_| {
+                let anterior: Vec<&Path> = ativa.as_deref().into_iter().collect();
+                avisar_dependencias(install::completar_dependencias(&target, &builds_dir, &anterior));
+                target.clone()
+            })
+        }
         // Dados do Darner em %LOCALAPPDATA%\darner: também nada a trazer.
         Kind::Darner => {
             install::install_single_exe(&file, &target, crate::builds::darner::EXE, &a.tag).map(|_| target.clone())
@@ -737,6 +766,12 @@ pub fn install_build(
     cfg.save(config_dir).map_err(|e| e.to_string())?;
     progress(Fase::Pronto, 0, 0);
     Ok(version)
+}
+
+fn avisar_dependencias(faltando: Vec<&str>) {
+    if !faltando.is_empty() {
+        eprintln!("flamingo: nenhuma build instalada tinha {}", faltando.join(" e "));
+    }
 }
 
 /// A instalação larp registrada para um id, se ainda existir no disco.

@@ -3,8 +3,10 @@
 //! de cada jogo (F10; F1 na Bogdy). Ele grava só correções que o menu não mostra.
 
 pub mod bogdy;
+pub mod clancy;
 pub mod darner;
 pub mod larp;
+pub mod minixs;
 pub mod revictory;
 
 use crate::controller::Escolha;
@@ -23,6 +25,8 @@ pub enum Kind {
     Revictory,
     Darner,
     Bogdy,
+    Clancy,
+    MiniXs,
 }
 
 impl Kind {
@@ -51,6 +55,8 @@ pub enum Install {
     Revictory(revictory::RevictoryInstall),
     Darner(darner::DarnerInstall),
     Bogdy(bogdy::BogdyInstall),
+    Clancy(clancy::ClancyInstall),
+    MiniXs(minixs::MiniXsInstall),
 }
 
 /// Como iniciar o jogo: programa, argumentos, variáveis e para onde vai a saída.
@@ -72,6 +78,8 @@ impl Install {
             Kind::Revictory => revictory::RevictoryInstall::detect(root).map(Install::Revictory),
             Kind::Darner => darner::DarnerInstall::detect(root).map(Install::Darner),
             Kind::Bogdy => bogdy::BogdyInstall::detect(root).map(Install::Bogdy),
+            Kind::Clancy => clancy::ClancyInstall::detect(root).map(Install::Clancy),
+            Kind::MiniXs => minixs::MiniXsInstall::detect(root).map(Install::MiniXs),
         }
     }
     /// Os botões de jogar que essa build tem.
@@ -85,6 +93,8 @@ impl Install {
             Install::Revictory(_) => Kind::Revictory,
             Install::Darner(_) => Kind::Darner,
             Install::Bogdy(_) => Kind::Bogdy,
+            Install::Clancy(_) => Kind::Clancy,
+            Install::MiniXs(_) => Kind::MiniXs,
         }
     }
     pub fn root(&self) -> &Path {
@@ -93,6 +103,8 @@ impl Install {
             Install::Revictory(r) => &r.root,
             Install::Darner(r) => &r.root,
             Install::Bogdy(b) => &b.root,
+            Install::Clancy(c) => &c.root,
+            Install::MiniXs(m) => &m.root,
         }
     }
     pub fn version(&self) -> String {
@@ -102,6 +114,8 @@ impl Install {
             Install::Revictory(r) => r.version(),
             Install::Darner(r) => r.version(),
             Install::Bogdy(b) => b.version(),
+            Install::Clancy(c) => c.version(),
+            Install::MiniXs(m) => m.version(),
         }
     }
     pub fn installed_tag(&self) -> Option<String> {
@@ -113,7 +127,7 @@ impl Install {
             Install::Larp(l) | Install::Cnf(l) => l.set_game_dir(dir),
             // O ReVictory recebe o exe do jogo na linha de comando.
             // ReVictory e Darner recebem o jogo na linha de comando; a Bogdy, o script dela.
-            Install::Revictory(_) | Install::Darner(_) | Install::Bogdy(_) => Ok(()),
+            Install::Revictory(_) | Install::Darner(_) | Install::Bogdy(_) | Install::Clancy(_) | Install::MiniXs(_) => Ok(()),
         }
     }
     pub fn last_session(&self) -> SessionSummary {
@@ -124,6 +138,8 @@ impl Install {
                 .map(|p| crate::session::summarize_file(&p))
                 .unwrap_or_default(),
             Install::Bogdy(b) => b.newest_log().map(|p| crate::session::summarize_file(&p)).unwrap_or_default(),
+            Install::Clancy(c) => crate::session::summarize_file(&c.log_path()),
+            Install::MiniXs(m) => crate::session::summarize_file(&m.log_path()),
         }
     }
     pub fn shaders_prontos(&self) -> bool {
@@ -133,6 +149,8 @@ impl Install {
             Install::Revictory(r) => r.home.join("cache"),
             Install::Darner(r) => r.home.join("cache"),
             Install::Bogdy(b) => b.cache_dir().join("pipelines"),
+            Install::Clancy(c) => c.cache_dir().join("pipelines"),
+            Install::MiniXs(m) => m.cache_dir().join("pipelines"),
         };
         std::fs::read_dir(cache).map(|mut d| d.next().is_some()).unwrap_or(false)
     }
@@ -142,6 +160,8 @@ impl Install {
             Install::Revictory(r) => r.data_dir(),
             Install::Darner(r) => r.home.join("data"),
             Install::Bogdy(b) => b.data_dir(),
+            Install::Clancy(c) => c.data_dir(),
+            Install::MiniXs(m) => m.data_dir(),
         };
         data.join("7952987A").join("saves")
     }
@@ -151,6 +171,8 @@ impl Install {
             Install::Revictory(r) => r.home.join("logs"),
             Install::Darner(r) => r.logs_dir(),
             Install::Bogdy(b) => b.logs_dir(),
+            Install::Clancy(c) => c.logs_dir(),
+            Install::MiniXs(m) => m.logs_dir(),
         }
     }
     /// Grava as correções da build e devolve como iniciar. `game` = pasta do jogo já validada.
@@ -195,6 +217,20 @@ impl Install {
                     log: Some(r.logs_dir().join("flamingo-saida.txt")),
                 })
             }
+            Install::Clancy(i) => Ok(LaunchSpec {
+                exe: i.exe(),
+                args: clancy::args(preset, game),
+                env: clancy::plan_env(i, c),
+                cwd: i.root.join("bin"),
+                log: Some(i.log_path()),
+            }),
+            Install::MiniXs(m) => Ok(LaunchSpec {
+                exe: m.root.join(minixs::EXE),
+                args: minixs::args(preset, game),
+                env: minixs::plan_env(m, c),
+                cwd: m.root.clone(),
+                log: Some(m.log_path()),
+            }),
             Install::Revictory(r) => Ok(LaunchSpec {
                 exe: r.root.join(revictory::EXE),
                 args: revictory::args(preset, game),

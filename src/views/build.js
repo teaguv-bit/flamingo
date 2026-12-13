@@ -3,7 +3,7 @@ import { esc, minutesLabel } from '../labels.js';
 import { wirePlayButton } from '../anim.js';
 
 /** Onde fica o menu de configurações de cada build. */
-const MENU = { 'larp-amd': 'aperte F10', cnf: 'aperte F10', revictory: 'aperte F10', bogdy: 'aperte F1', darner: 'no menu do Darner' };
+const MENU = { 'larp-amd': 'aperte F10', cnf: 'aperte F10', revictory: 'aperte F10', bogdy: 'aperte F1', darner: 'no menu do Darner', clancy: 'aperte F10', minixs: 'aperte F10' };
 
 /**
  * Tela da build. `onPlay(preset)` devolve uma Promise (resolve = jogo iniciando, rejeita = mensagem).

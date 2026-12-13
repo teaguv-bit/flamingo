@@ -188,7 +188,7 @@ async fn play(window: tauri::WebviewWindow, id: String, preset: Preset) -> Resul
     let cfg = config::Config::load(&dir);
     // Só consulta o controle se a escolha depender dele (Automático), e só para builds que usam.
     let conectado = match (cfg.controles.icones, install.kind()) {
-        (controller::Icones::Automatico, builds::Kind::Revictory | builds::Kind::Darner) => {
+        (controller::Icones::Automatico, builds::Kind::Revictory | builds::Kind::Darner | builds::Kind::Clancy | builds::Kind::MiniXs) => {
             controller::detect().map(|c| c.tipo)
         }
         _ => None,

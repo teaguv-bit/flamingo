@@ -125,33 +125,82 @@ pub fn update_larp(
     progress: &mut dyn FnMut(u64, u64),
 ) -> io::Result<LarpInstall> {
     let new = install_larp(zip, target, game_dir)?;
-    // Saves e configurações são COPIADOS: a pasta antiga nunca perde nada. Se a cópia falhar,
-    // a pasta nova é apagada e tudo fica como estava.
+    trazer_da_anterior(&old.root, &new.root, cache, recompila, progress)?;
+    Ok(new)
+}
+
+/// Traz da versão `old` para a `new` (mesmo formato do larp: `data\`, `cache\`, `bindings.ini`).
+/// Saves e configurações são COPIADOS: a pasta antiga nunca perde nada. Se a cópia falhar, a
+/// pasta nova é apagada e tudo fica como estava. O cache só economiza tempo: se falhar, segue.
+pub fn trazer_da_anterior(
+    old: &Path,
+    new: &Path,
+    cache: CacheMode,
+    recompila: bool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> io::Result<()> {
     let essentials = (|| {
-        let data = old.root.join("data");
+        let data = old.join("data");
         if data.is_dir() {
-            copy_dir(&data, &new.root.join("data"))?;
+            copy_dir(&data, &new.join("data"))?;
         }
-        let bindings = old.root.join("bindings.ini");
+        let bindings = old.join("bindings.ini");
         if bindings.is_file() {
-            std::fs::copy(&bindings, new.root.join("bindings.ini"))?;
+            std::fs::copy(&bindings, new.join("bindings.ini"))?;
         }
         Ok(())
     })();
     if let Err(e) = essentials {
-        let _ = std::fs::remove_dir_all(target);
+        let _ = std::fs::remove_dir_all(new);
         return Err(e);
     }
     // O cache só economiza tempo: se não der para trazer, o jogo refaz. Quando a release pede
     // para recompilar, shaders e pipelines antigos ficam na pasta antiga.
-    let from = old.root.join("cache");
+    let from = old.join("cache");
     if from.is_dir() {
-        let to = new.root.join("cache");
+        let to = new.join("cache");
         if let Err(e) = bring_cache(&from, &to, cache, recompila, progress) {
             eprintln!("flamingo: cache não foi trazido ({e})");
         }
     }
-    Ok(new)
+    Ok(())
+}
+
+/// O que algumas builds não trazem no download: o Direct3D 12 (Agility SDK, em `D3D12\`) e o FSR
+/// (em `fsr\`). Se faltarem em `dest`, vêm de outra build já instalada que tenha (primeiro das
+/// `preferidas`, depois de qualquer pasta em `builds_dir`). Só copia; a origem não muda.
+/// Devolve o que não achou em lugar nenhum (o jogo então avisa ao abrir).
+pub fn completar_dependencias(dest: &Path, builds_dir: &Path, preferidas: &[&Path]) -> Vec<&'static str> {
+    const DEPS: [(&str, &str); 2] = [("D3D12", "D3D12Core.dll"), ("fsr", "amd_fidelityfx_loader_dx12.dll")];
+    let mut raizes: Vec<PathBuf> = preferidas.iter().map(|p| p.to_path_buf()).collect();
+    if let Ok(d) = std::fs::read_dir(builds_dir) {
+        let mut outras: Vec<PathBuf> = d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        // Das mais novas para as mais antigas (o nome tem a versão): as DLLs mais recentes primeiro.
+        outras.sort();
+        outras.reverse();
+        raizes.extend(outras);
+    }
+    let mut faltando = Vec::new();
+    for (pasta, marca) in DEPS {
+        let alvo = dest.join(pasta);
+        if alvo.join(marca).is_file() {
+            continue;
+        }
+        let origem = raizes
+            .iter()
+            .filter(|r| !dest.starts_with(r))
+            .flat_map(|r| [r.join("bin").join(pasta), r.join(pasta)])
+            .find(|o| o.join(marca).is_file());
+        match origem.map(|o| copy_dir(&o, &alvo)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => {
+                eprintln!("flamingo: não copiei {pasta}: {e}");
+                faltando.push(pasta);
+            }
+            None => faltando.push(pasta),
+        }
+    }
+    faltando
 }
 
 /// Leva saves e ajustes da versão `de` para a versão `para` (larp/CNF guardam tudo em `data\`).
@@ -559,6 +608,41 @@ mod tests {
         assert!(update_larp(&old, &bad, &target, None, CacheMode::Move, false, &mut |_, _| {}).is_err());
         assert!(!target.exists());
         assert_eq!(std::fs::read_to_string(old.root.join("data/7952987A/saves/S0")).unwrap(), "save");
+    }
+
+    #[test]
+    fn dependencias_vem_de_outra_build() {
+        let d = tempfile::tempdir().unwrap();
+        let builds = d.path().join("builds");
+        let cnf = builds.join("cnf-1.3.1");
+        std::fs::create_dir_all(cnf.join("bin/D3D12")).unwrap();
+        std::fs::create_dir_all(cnf.join("bin/fsr")).unwrap();
+        std::fs::write(cnf.join("bin/D3D12/D3D12Core.dll"), "d3d").unwrap();
+        std::fs::write(cnf.join("bin/fsr/amd_fidelityfx_loader_dx12.dll"), "fsr").unwrap();
+        let nova = builds.join("clancy-1.8.3");
+        std::fs::create_dir_all(nova.join("bin/D3D12")).unwrap();
+        std::fs::write(nova.join("bin/D3D12/WHAT-GOES-HERE.txt"), "x").unwrap();
+        assert!(completar_dependencias(&nova.join("bin"), &builds, &[]).is_empty());
+        assert_eq!(std::fs::read_to_string(nova.join("bin/D3D12/D3D12Core.dll")).unwrap(), "d3d");
+        assert_eq!(std::fs::read_to_string(nova.join("bin/fsr/amd_fidelityfx_loader_dx12.dll")).unwrap(), "fsr");
+        // A origem continua igual.
+        assert!(cnf.join("bin/D3D12/D3D12Core.dll").is_file());
+    }
+
+    #[test]
+    fn dependencias_prefere_a_versao_anterior_e_avisa_o_que_falta() {
+        let d = tempfile::tempdir().unwrap();
+        let builds = d.path().join("builds");
+        let velha = d.path().join("fora").join("clancy-1.7.1");
+        std::fs::create_dir_all(velha.join("bin/D3D12")).unwrap();
+        std::fs::write(velha.join("bin/D3D12/D3D12Core.dll"), "velha").unwrap();
+        let outra = builds.join("bogdy-2.1.0");
+        std::fs::create_dir_all(outra.join("D3D12")).unwrap();
+        std::fs::write(outra.join("D3D12/D3D12Core.dll"), "bogdy").unwrap();
+        let nova = builds.join("minixs-2.1.2");
+        std::fs::create_dir_all(&nova).unwrap();
+        assert_eq!(completar_dependencias(&nova, &builds, &[&velha]), vec!["fsr"]);
+        assert_eq!(std::fs::read_to_string(nova.join("D3D12/D3D12Core.dll")).unwrap(), "velha");
     }
 
     #[test]

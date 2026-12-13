@@ -73,7 +73,27 @@ pub const BOGDY: BuildSource = BuildSource {
     kind: crate::builds::Kind::Bogdy,
 };
 
-pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &CNF_TESTE, &DARNER, &BOGDY];
+pub const CLANCY: BuildSource = BuildSource {
+    id: "clancy",
+    nome: "Clancy",
+    repo: "ka1qux/clancy-larp",
+    prerelease: false,
+    // Clancy-1.8.3.zip (o -linux.zip é do Linux; os .sha256 são só a conferência).
+    asset: |n| n.starts_with("Clancy-") && n.ends_with(".zip") && !n.contains("-linux"),
+    kind: crate::builds::Kind::Clancy,
+};
+
+pub const MINIXS: BuildSource = BuildSource {
+    id: "minixs",
+    nome: "MiniXS",
+    repo: "Androtim/MiniXS",
+    // Só as versões normais: as -rc saem várias por dia.
+    prerelease: false,
+    asset: |n| n == crate::builds::minixs::EXE,
+    kind: crate::builds::Kind::MiniXs,
+};
+
+pub const ALL: &[&BuildSource] = &[&LARP_AMD, &REVICTORY, &CNF, &CNF_TESTE, &DARNER, &BOGDY, &CLANCY, &MINIXS];
 
 pub fn by_id(id: &str) -> Option<&'static BuildSource> {
     ALL.iter().copied().find(|b| b.id == id)
@@ -147,6 +167,23 @@ mod tests {
         assert_eq!(rel.tag, "v1.3.1-amd-rc.3");
         assert_eq!(asset.name, "larp-v1.3.1-amd-rc.3-windows-amd-FULL.zip");
         assert_eq!(latest(&r, &CNF).unwrap().0.tag, "v1.3.0");
+    }
+
+    #[test]
+    fn clancy_takes_the_windows_zip() {
+        assert!((CLANCY.asset)("Clancy-1.8.3.zip"));
+        assert!(!(CLANCY.asset)("Clancy-1.8.3-linux.zip"));
+        assert!(!(CLANCY.asset)("Clancy-1.8.3.zip.sha256"));
+    }
+
+    #[test]
+    fn minixs_takes_only_stable_exe() {
+        assert!((MINIXS.asset)("MiniXS.exe"));
+        assert!(!(MINIXS.asset)("MiniXS.exe.sha256"));
+        let json = r#"[
+          {"tag_name":"v2.2.0-rc.4","prerelease":true,"assets":[{"name":"MiniXS.exe","size":1,"digest":"sha256:aa","browser_download_url":"https://x"}]},
+          {"tag_name":"v2.1.2","prerelease":false,"assets":[{"name":"MiniXS.exe","size":1,"digest":"sha256:bb","browser_download_url":"https://y"}]}]"#;
+        assert_eq!(latest(&parse_releases(json).unwrap(), &MINIXS).unwrap().0.tag, "v2.1.2");
     }
 
     #[test]
